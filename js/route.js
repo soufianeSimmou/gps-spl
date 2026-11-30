@@ -1,5 +1,7 @@
 import { decode6, cumulative, fetchJson } from "./util.js";
-import { costing } from "./vehicle.js";
+import { costing, vehicle } from "./vehicle.js";
+import { tomtomRoutes } from "./tomtom.js";
+import { tomtomKey } from "./config.js";
 
 const VALHALLA = "https://valhalla1.openstreetmap.de/route";
 
@@ -8,7 +10,25 @@ const VALHALLA = "https://valhalla1.openstreetmap.de/route";
  * from/to : {lon, lat}; heading : cap actuel (pour éviter un demi-tour au recalcul);
  * exclude : polygones à éviter (rues interdites détectées par la double vérification)
  */
-export async function getRoutes(from, to, { heading = null, alternates = 2, exclude = null } = {}) {
+/**
+ * Moteur principal : TomTom (données PL plus complètes + trafic temps réel).
+ * Secours automatique : Valhalla / OpenStreetMap si TomTom est indisponible (quota, réseau).
+ */
+export async function getRoutes(from, to, opts = {}) {
+  if (vehicle.engine !== "osm" && tomtomKey()) {
+    try { return await tomtomRoutes(from, to, opts); }
+    catch (e) {
+      if (e.noRoute) throw e;
+      console.warn("TomTom indisponible, secours OpenStreetMap :", e.message);
+      const rs = await valhallaRoutes(from, to, opts);
+      rs.forEach((r) => (r.fallback = true));
+      return rs;
+    }
+  }
+  return valhallaRoutes(from, to, opts);
+}
+
+async function valhallaRoutes(from, to, { heading = null, alternates = 2, exclude = null } = {}) {
   const start = { lat: from.lat, lon: from.lon, type: "break" };
   if (heading != null) { start.heading = Math.round(heading); start.heading_tolerance = 60; }
   const truck = {
@@ -48,7 +68,7 @@ export async function getRoutes(from, to, { heading = null, alternates = 2, excl
   }
   if (data.warnings && data.warnings.length) console.warn("Valhalla :", data.warnings);
   const trips = [data.trip, ...(data.alternates || []).map((a) => a.trip)];
-  return trips.map((t) => ({ ...parseTrip(t), destRestricted }));
+  return trips.map((t) => ({ ...parseTrip(t), destRestricted, engine: "osm" }));
 }
 
 function parseTrip(trip) {

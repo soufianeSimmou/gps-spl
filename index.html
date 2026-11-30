@@ -43,6 +43,9 @@
 
 <!-- Boutons flottants -->
 <div id="fabs">
+  <button id="fabTraffic" class="fab" aria-label="Trafic" title="Trafic">
+    <svg viewBox="0 0 24 24"><rect x="8" y="2.5" width="8" height="19" rx="3"/><circle cx="12" cy="7" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="17" r="1.4"/></svg>
+  </button>
   <button id="fabRestr" class="fab" aria-label="Restrictions PL" title="Restrictions PL">
     <svg viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg>
   </button>
@@ -105,6 +108,14 @@
     <label class="switch"><span>Éviter les autoroutes</span><input type="checkbox" id="vHighways"></label>
     <label class="switch"><span>Éviter les ferries</span><input type="checkbox" id="vFerry"></label>
     <div class="field"><label>Vitesse max du véhicule (km/h)</label><input id="vSpeed" inputmode="numeric"></div>
+    <div class="field"><label>Calcul d'itinéraire</label>
+      <select id="vEngine">
+        <option value="tomtom">TomTom – trafic en temps réel (recommandé)</option>
+        <option value="osm">OpenStreetMap – sans trafic</option>
+      </select></div>
+    <div class="field"><label>Clé TomTom (trafic et itinéraire camion)</label>
+      <input id="vKey" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Colle ta clé ici">
+      <div class="hint">Gardée uniquement sur ce téléphone. Sans clé : pas de trafic, itinéraire OpenStreetMap.</div></div>
     <button id="vSave" class="primary">Enregistrer</button>
   </div>
 </div>

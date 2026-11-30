@@ -6,6 +6,7 @@ import { initSearch, reverse } from "./search.js";
 import { RestrictionLayer } from "./restrictions.js";
 import { buildStyle } from "./mapstyle.js";
 import { verifyAndFix } from "./verify.js";
+import { TrafficLayer } from "./traffic.js";
 
 /* ================= état ================= */
 let mode = "browse";          // browse | preview | nav
@@ -29,7 +30,9 @@ const map = new maplibregl.Map({
 map.touchZoomRotate.enableRotation();
 
 const restr = new RestrictionLayer(map, $("fabRestr"));
+const traffic = new TrafficLayer(map, $("fabTraffic"), () => theme);
 let routeData = { type: "FeatureCollection", features: [] };
+let jamData = { type: "FeatureCollection", features: [] };
 
 map.on("style.load", () => {
   const firstSymbol = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
@@ -40,6 +43,13 @@ map.on("style.load", () => {
     layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": theme === "night" ? "#e0f2fe" : "#0b5fae", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 7, 16, 16] } }, firstSymbol);
   map.addLayer({ id: "route-main", type: "line", source: "routes", filter: ["==", ["get", "sel"], 1],
     layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": theme === "night" ? "#38bdf8" : "#1f8ef1", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 4, 16, 11] } }, firstSymbol);
+  // bouchons sur l'itinéraire (données TomTom)
+  map.addSource("route-jams", { type: "geojson", data: jamData });
+  map.addLayer({ id: "route-jam", type: "line", source: "route-jams",
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": ["match", ["get", "level"], 1, "#ffcc00", 2, "#ff9500", 3, "#ff3b30", 4, "#b0001e", "#ff9500"],
+      "line-width": ["interpolate", ["linear"], ["zoom"], 8, 4, 16, 11] } }, firstSymbol);
+  traffic.addLayers("route-alt");
   restr.addLayers();
 });
 map.on("click", "route-alt", (e) => { if (mode === "preview") selectRoute(+e.features[0].properties.i); });
@@ -51,6 +61,10 @@ function drawRoutes(list, selected) {
       .sort((a, b) => a.properties.sel - b.properties.sel),
   };
   map.getSource("routes")?.setData(routeData);
+  const r = list[selected];
+  jamData = { type: "FeatureCollection", features: (r && r.jams ? r.jams : []).filter((j) => j.to > j.from)
+    .map((j) => ({ type: "Feature", properties: { level: j.level }, geometry: { type: "LineString", coordinates: r.coords.slice(j.from, j.to + 1) } })) };
+  map.getSource("route-jams")?.setData(jamData);
 }
 
 $("fabTheme").onclick = () => {
@@ -103,8 +117,9 @@ function refreshChip() {
   $("vehChip").innerHTML = chipText();
 }
 refreshChip();
-initVehiclePanel(() => {
+initVehiclePanel((keyChanged) => {
   refreshChip(); restr.render();
+  if (keyChanged) traffic.keyChanged();
   toast("Véhicule enregistré");
   if (mode === "preview" && dest) computeRoutes();
 });
@@ -302,12 +317,13 @@ function renderPreview(error) {
       <div class="rcard ${i === sel ? "sel" : ""}" data-i="${i}">
         <div><div class="big">${fmtDur(r.time)}</div>
         <div class="sub">${fmtDist(r.length)} · arrivée ${fmtClock(Date.now() + r.time * 1000)}</div></div>
-        <div class="tags">${r.hasToll ? '<span class="tag toll">Péage</span>' : ""}${r.hasHighway ? '<span class="tag mw">Autoroute</span>' : ""}${r.hasFerry ? '<span class="tag">Ferry</span>' : ""}</div>
+        <div class="tags">${r.trafficDelay > 90 ? `<span class="tag jam">+${Math.round(r.trafficDelay / 60)} min bouchons</span>` : ""}${r.hasToll ? '<span class="tag toll">Péage</span>' : ""}${r.hasHighway ? '<span class="tag mw">Autoroute</span>' : ""}${r.hasFerry ? '<span class="tag">Ferry</span>' : ""}</div>
       </div>`).join("");
     const r = routes[sel];
     const end = r.coords[r.coords.length - 1];
     const gap = dist(end, [dest.lon, dest.lat]);
     if (gap > 150) warn.push(`Destination non accessible en PL : l'itinéraire s'arrête à ${fmtDist(gap)} (accès interdit ou restreint).`);
+    if (r.fallback) warn.push("TomTom indisponible : itinéraire OpenStreetMap, sans trafic.");
     if (r.destRestricted) warn.push("La destination est dans une rue interdite ou restreinte pour ton véhicule.");
     if (startIsGuess) warn.push("GPS pas encore disponible : départ = centre de la carte.");
   }

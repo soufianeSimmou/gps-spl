@@ -1,4 +1,5 @@
 import { $, num, toast } from "./util.js";
+import { tomtomKey, setTomtomKey } from "./config.js";
 
 export const PRESETS = {
   semi: { label: "SPL – Semi-remorque 44 t", height: 4.0, width: 2.55, length: 16.5, weight: 44, axle: 11.5, axles: 5, hazmat: false },
@@ -10,7 +11,7 @@ export const PRESETS = {
 };
 
 const KEY = "gpsspl-vehicle";
-const DEFAULT = { preset: "semi", ...PRESETS.semi, avoidTolls: false, avoidHighways: false, avoidFerry: true, topSpeed: 90 };
+const DEFAULT = { preset: "semi", ...PRESETS.semi, avoidTolls: false, avoidHighways: false, avoidFerry: true, topSpeed: 90, engine: "tomtom" };
 
 export let vehicle = load();
 function load() {
@@ -54,6 +55,8 @@ export function initVehiclePanel(onChange) {
   $("vehChip").onclick = open;
   function open() {
     sel.value = vehicle.preset; fill(vehicle);
+    $("vEngine").value = vehicle.engine || "tomtom";
+    $("vKey").value = tomtomKey();
     $("vTolls").checked = vehicle.avoidTolls; $("vHighways").checked = vehicle.avoidHighways; $("vFerry").checked = vehicle.avoidFerry;
     $("vehPanel").hidden = false;
   }
@@ -63,11 +66,15 @@ export function initVehiclePanel(onChange) {
     const bad = [["height", 1.5, 5], ["width", 1.5, 4], ["length", 4, 30], ["weight", 3, 100], ["axle", 1, 20], ["axles", 2, 12], ["topSpeed", 30, 130]]
       .find(([k, a, b]) => v[k] == null || v[k] < a || v[k] > b);
     if (bad) return toast("Valeur invalide : vérifie les dimensions");
-    Object.assign(v, { hazmat: $("vHazmat").checked, avoidTolls: $("vTolls").checked, avoidHighways: $("vHighways").checked, avoidFerry: $("vFerry").checked });
+    Object.assign(v, { hazmat: $("vHazmat").checked, avoidTolls: $("vTolls").checked, avoidHighways: $("vHighways").checked, avoidFerry: $("vFerry").checked, engine: $("vEngine").value });
+    const newKey = $("vKey").value.trim();
+    if (newKey && !/^[A-Za-z0-9]{20,64}$/.test(newKey)) return toast("Clé TomTom invalide");
+    const keyChanged = newKey !== tomtomKey();
+    setTomtomKey(newKey);
     vehicle = { ...vehicle, ...v };
     localStorage.setItem(KEY, JSON.stringify(vehicle));
     $("vehPanel").hidden = true;
-    onChange();
+    onChange(keyChanged);
   };
   return open;
 }
