@@ -18,140 +18,284 @@
 <body class="mode-browse">
 <div id="map"></div>
 
-<!-- Barre de recherche -->
+<!-- ============ Haut de l'écran (accueil / aperçu) ============ -->
 <div id="top">
-  <div class="searchbar">
-    <svg viewBox="0 0 24 24" class="ico"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
-    <input id="q" placeholder="Où allez-vous ?" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
-    <button id="qClear" class="iconbtn" aria-label="Effacer" hidden><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-  </div>
-  <button id="vehChip" class="chip"></button>
-  <div id="results" hidden></div>
+  <button id="btnMenu" class="roundbtn" aria-label="Menu"><span data-ico="menu"></span></button>
+  <button id="vehChip" class="chip" aria-label="Mon véhicule"></button>
 </div>
 
-<!-- Bandeau de navigation -->
-<div id="banner">
+<!-- ============ Bandeau de guidage ============ -->
+<div id="banner" aria-live="polite">
   <div class="man">
     <div id="bIcon" class="bicon"></div>
     <div class="btxt">
       <div id="bDist" class="bdist"></div>
-      <div id="bInstr" class="binstr"></div>
+      <div id="bAction" class="baction"></div>
+      <div id="bRoad" class="broad"></div>
+      <div id="bToward" class="btoward" hidden></div>
     </div>
   </div>
   <div id="bThen" class="bthen" hidden></div>
 </div>
 
-<!-- Boutons flottants -->
+<!-- ============ Boutons sur la carte ============ -->
 <div id="fabs">
-  <button id="fabTraffic" class="fab" aria-label="Trafic" title="Trafic">
-    <svg viewBox="0 0 24 24"><rect x="8" y="2.5" width="8" height="19" rx="3"/><circle cx="12" cy="7" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="17" r="1.4"/></svg>
-  </button>
-  <button id="fabRestr" class="fab" aria-label="Restrictions PL" title="Restrictions PL">
-    <svg viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg>
-  </button>
-  <button id="fabTheme" class="fab" aria-label="Jour / nuit" title="Jour / nuit">
-    <svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
-  </button>
-  <button id="fabLocate" class="fab" aria-label="Ma position" title="Ma position">
-    <svg viewBox="0 0 24 24"><path d="M12 2l7 19-7-4-7 4z" transform="rotate(0 12 12)"/></svg>
-  </button>
+  <button id="fabTraffic" class="fab" aria-label="Trafic" title="Trafic"><span data-ico="traffic"></span></button>
+  <button id="fabRestr" class="fab" aria-label="Restrictions PL" title="Restrictions PL"><span data-ico="restr"></span></button>
+  <button id="fabMute" class="fab navonly" aria-label="Voix" title="Voix"></button>
+  <button id="fabOverview" class="fab navonly" aria-label="Vue d'ensemble du trajet" title="Vue d'ensemble"><span data-ico="overview"></span></button>
+  <button id="fabLocate" class="fab locate" aria-label="Ma position" title="Ma position"><span data-ico="locate"></span></button>
 </div>
 <div id="speed" hidden><b id="speedVal">0</b><span>km/h</span></div>
-<button id="recenter" class="pill" hidden>Recentrer</button>
+<div id="roadName" hidden></div>
+<button id="recenter" class="pill" hidden><span data-ico="locate"></span>Recentrer</button>
 
-<!-- Feuille du bas -->
+<!-- ============ Feuille du bas ============ -->
 <div id="sheet">
+  <div class="grab" id="sheetGrab" aria-hidden="true"></div>
+
+  <!-- accueil -->
+  <div id="home">
+    <button id="whereTo" class="whereto"><span data-ico="search"></span><span>Où va-t-on ?</span></button>
+    <div id="quickFavs" class="qfavs"></div>
+  </div>
+
   <!-- aperçu d'itinéraire -->
   <div id="preview" hidden>
-    <div class="dest"><div id="pvName" class="dname"></div><button id="pvClose" class="iconbtn" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    <div id="pvRoutes"></div>
-    <div id="pvCheck" class="check" hidden></div>
-    <div id="pvWarn" class="warn" hidden></div>
+    <div class="dest" id="pvHead">
+      <div class="dico" data-ico="flag"></div>
+      <div class="dtxt"><div id="pvName" class="dname"></div><div id="pvSub" class="dsub"></div><div id="pvMini" class="dmini"></div></div>
+      <button id="pvStreet" class="iconbtn" aria-label="Vue de la rue"></button>
+      <button id="pvStar" class="iconbtn" aria-label="Enregistrer ce lieu"></button>
+      <button id="pvClose" class="iconbtn" aria-label="Annuler l'itinéraire"><span data-ico="close"></span></button>
+    </div>
+    <div id="pvBody">
+      <div id="pvRoutes"></div>
+      <div id="pvCheck" class="check" hidden></div>
+      <div id="pvWarn" class="warn" hidden></div>
+    </div>
     <div class="actions">
-      <button id="btnGo" class="primary">Démarrer</button>
+      <button id="btnGo" class="primary"><span data-ico="play"></span>Démarrer</button>
       <button id="btnSim" class="secondary">Simuler</button>
-      <button id="btnSteps" class="secondary">Étapes</button>
+      <button id="btnSteps" class="secondary square" aria-label="Étapes"><span data-ico="list"></span></button>
     </div>
   </div>
+
   <!-- navigation -->
   <div id="navbar" hidden>
-    <div class="navstats">
-      <div><b id="nEta">--:--</b><span>arrivée</span></div>
-      <div><b id="nTime">–</b><span>restant</span></div>
-      <div><b id="nDist">–</b><span>distance</span></div>
+    <div id="navSum" class="navsum">
+      <div class="navstats">
+        <div><b id="nEta">--:--</b><span>arrivée</span></div>
+        <div><b id="nTime">–</b><span>restant</span></div>
+        <div><b id="nDist">–</b><span>distance</span></div>
+      </div>
+      <button id="navMore" class="iconbtn" aria-label="Plus d'options"><span data-ico="chevronUp"></span></button>
     </div>
-    <div class="actions">
-      <button id="btnStop" class="danger">Arrêter</button>
-      <button id="btnMute" class="secondary" aria-label="Voix"></button>
+    <div class="navactions actions">
+      <button id="btnStop" class="danger"><span data-ico="stop"></span>Arrêter</button>
+      <button id="btnSteps2" class="secondary"><span data-ico="list"></span>Étapes</button>
+      <button id="btnStreet" class="secondary square" aria-label="Vue de la rue à l'arrivée"></button>
       <button id="btnSimSpeed" class="secondary" hidden>×4</button>
-      <button id="btnSteps2" class="secondary">Étapes</button>
     </div>
   </div>
-  <div id="loading" hidden><div class="spin"></div><span id="loadingTxt">Calcul de l'itinéraire poids lourd…</span></div>
+
+  <!-- arrivée -->
+  <div id="arrival" hidden>
+    <div class="arrhead">
+      <div class="arrico" data-ico="flag"></div>
+      <div class="dtxt"><div class="arrtitle">Tu es arrivé</div><div id="arrName" class="dsub"></div></div>
+    </div>
+    <div id="arrInfo" class="arrinfo"></div>
+    <div class="actions">
+      <button id="arrDone" class="primary">Terminer</button>
+      <button id="arrStar" class="secondary"><span data-ico="star"></span>Enregistrer</button>
+      <button id="arrStreet" class="secondary square" aria-label="Vue de la rue"></button>
+    </div>
+  </div>
 </div>
 
-<!-- Panneau véhicule -->
-<div id="vehPanel" class="modal" hidden>
+<!-- ============ Recherche plein écran ============ -->
+<div id="search" class="screen" hidden>
+  <div class="shead">
+    <button id="sBack" class="iconbtn lg" aria-label="Retour"><span data-ico="back"></span></button>
+    <div class="sfield">
+      <span data-ico="search"></span>
+      <input id="q" type="search" placeholder="Adresse, ville, entreprise…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <button id="qClear" class="iconbtn sm" aria-label="Effacer" hidden><span data-ico="close"></span></button>
+    </div>
+  </div>
+  <div id="sTitle" class="stitle" hidden></div>
+  <div id="results" class="slist"></div>
+</div>
+
+<!-- ============ Menu et réglages ============ -->
+<div id="menu" class="screen menu" hidden>
+  <div class="menupanel">
+    <!-- page principale -->
+    <section class="mpage" data-page="main">
+      <header class="phead"><button class="iconbtn lg" data-back aria-label="Fermer le menu"><span data-ico="close"></span></button><h2>Menu</h2></header>
+      <div class="pbody">
+        <button class="mrow" data-go="vehicle"><span class="mico" data-ico="truck"></span><span class="mtxt"><b>Mon véhicule</b><small id="sumVehicle"></small></span><span class="mchev" data-ico="chevron"></span></button>
+        <button class="mrow" data-go="route"><span class="mico" data-ico="route"></span><span class="mtxt"><b>Itinéraire</b><small id="sumRoute"></small></span><span class="mchev" data-ico="chevron"></span></button>
+        <button class="mrow" data-go="favs"><span class="mico" data-ico="star"></span><span class="mtxt"><b>Favoris</b><small id="sumFavs"></small></span><span class="mchev" data-ico="chevron"></span></button>
+        <button class="mrow" data-go="voice"><span class="mico" data-ico="voice" id="voiceIco"></span><span class="mtxt"><b>Voix</b><small id="sumVoice"></small></span><span class="mchev" data-ico="chevron"></span></button>
+        <button class="mrow" data-go="display"><span class="mico" data-ico="mapIco"></span><span class="mtxt"><b>Affichage</b><small id="sumDisplay"></small></span><span class="mchev" data-ico="chevron"></span></button>
+        <button class="mrow" data-go="about"><span class="mico" data-ico="info"></span><span class="mtxt"><b>À propos</b><small id="sumAbout"></small></span><span class="mchev" data-ico="chevron"></span></button>
+      </div>
+    </section>
+
+    <!-- Mon véhicule -->
+    <section class="mpage" data-page="vehicle" hidden>
+      <header class="phead"><button class="iconbtn lg" data-back aria-label="Retour"><span data-ico="back"></span></button><h2>Mon véhicule</h2></header>
+      <div class="pbody">
+        <div class="field"><label for="vPreset">Type de véhicule</label><select id="vPreset"></select></div>
+        <div class="grid2">
+          <div class="field"><label for="vHeight">Hauteur (m)</label><input id="vHeight" inputmode="decimal"></div>
+          <div class="field"><label for="vWidth">Largeur (m)</label><input id="vWidth" inputmode="decimal"></div>
+          <div class="field"><label for="vLength">Longueur (m)</label><input id="vLength" inputmode="decimal"></div>
+          <div class="field"><label for="vWeight">Poids total (t)</label><input id="vWeight" inputmode="decimal"></div>
+          <div class="field"><label for="vAxle">Charge / essieu (t)</label><input id="vAxle" inputmode="decimal"></div>
+          <div class="field"><label for="vAxles">Nombre d'essieux</label><input id="vAxles" inputmode="numeric"></div>
+        </div>
+        <label class="switch"><span>Matières dangereuses (ADR)</span><input type="checkbox" id="vHazmat"></label>
+        <div class="field"><label for="vSpeed">Vitesse max du véhicule (km/h)</label><input id="vSpeed" inputmode="numeric"></div>
+        <button id="vSave" class="primary wide">Enregistrer</button>
+      </div>
+    </section>
+
+    <!-- Itinéraire -->
+    <section class="mpage" data-page="route" hidden>
+      <header class="phead"><button class="iconbtn lg" data-back aria-label="Retour"><span data-ico="back"></span></button><h2>Itinéraire</h2></header>
+      <div class="pbody">
+        <div class="group">
+          <label class="switch"><span>Éviter les péages</span><input type="checkbox" id="vTolls"></label>
+          <label class="switch"><span>Éviter les autoroutes</span><input type="checkbox" id="vHighways"></label>
+          <label class="switch"><span>Éviter les ferries</span><input type="checkbox" id="vFerry"></label>
+        </div>
+        <div class="glabel">Calcul d'itinéraire</div>
+        <div id="vEngine" class="choices" role="radiogroup">
+          <button data-v="tomtom" role="radio"><b>TomTom</b><small>Trafic en temps réel, données camion. Recommandé.</small></button>
+          <button data-v="osm" role="radio"><b>OpenStreetMap</b><small>Sans trafic. Utile si TomTom ne répond pas.</small></button>
+        </div>
+        <div class="field"><label for="vKey">Clé TomTom (trafic et itinéraire camion)</label>
+          <input id="vKey" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Colle ta clé ici">
+          <div class="hint">Une clé est déjà intégrée. Colle une autre clé seulement si tu veux la remplacer.</div></div>
+        <div class="hint">Les réglages s'appliquent dès que tu fermes le menu.</div>
+      </div>
+    </section>
+
+    <!-- Favoris -->
+    <section class="mpage" data-page="favs" hidden>
+      <header class="phead"><button class="iconbtn lg" data-back aria-label="Retour"><span data-ico="back"></span></button><h2>Favoris</h2></header>
+      <div class="pbody">
+        <div id="favList"></div>
+        <button id="favAdd" class="secondary wide"><span data-ico="plus"></span>Ajouter un favori</button>
+      </div>
+    </section>
+
+    <!-- Voix -->
+    <section class="mpage" data-page="voice" hidden>
+      <header class="phead"><button class="iconbtn lg" data-back aria-label="Retour"><span data-ico="back"></span></button><h2>Voix</h2></header>
+      <div class="pbody">
+        <label class="switch"><span>Guidage vocal</span><input type="checkbox" id="vVoice"></label>
+        <div class="field"><label for="vVolume">Volume de la voix</label>
+          <div class="range"><span data-ico="voiceOff"></span><input type="range" id="vVolume" min="0" max="100" step="5"><span data-ico="voice"></span></div></div>
+        <button id="vTest" class="secondary wide"><span data-ico="play"></span>Tester la voix</button>
+        <div class="hint">Sur iPhone, le volume des annonces suit aussi les boutons de volume du téléphone. Le mode silencieux peut couper la voix.</div>
+      </div>
+    </section>
+
+    <!-- Affichage -->
+    <section class="mpage" data-page="display" hidden>
+      <header class="phead"><button class="iconbtn lg" data-back aria-label="Retour"><span data-ico="back"></span></button><h2>Affichage</h2></header>
+      <div class="pbody">
+        <div class="glabel">Thème de la carte</div>
+        <div id="dTheme" class="seg" role="radiogroup">
+          <button data-v="auto" role="radio">Auto</button>
+          <button data-v="day" role="radio"><span data-ico="sun"></span>Jour</button>
+          <button data-v="night" role="radio"><span data-ico="moon"></span>Nuit</button>
+        </div>
+        <div class="hint">Auto : nuit de 20 h à 7 h.</div>
+        <div class="glabel">Vue pendant le guidage</div>
+        <div id="dView" class="seg" role="radiogroup">
+          <button data-v="3d" role="radio">Perspective 3D</button>
+          <button data-v="2d" role="radio">À plat 2D</button>
+        </div>
+        <div class="group">
+          <label class="switch"><span>Trafic en temps réel</span><input type="checkbox" id="dTraffic"></label>
+          <label class="switch"><span>Restrictions PL sur la carte</span><input type="checkbox" id="dRestr"></label>
+        </div>
+        <div class="hint">Restrictions PL : rouge = interdit à ton véhicule, orange = limité ou desserte seulement.</div>
+      </div>
+    </section>
+
+    <!-- À propos -->
+    <section class="mpage" data-page="about" hidden>
+      <header class="phead"><button class="iconbtn lg" data-back aria-label="Retour"><span data-ico="back"></span></button><h2>À propos</h2></header>
+      <div class="pbody">
+        <div class="about">
+          <img src="icons/icon-192.png" alt="" width="64" height="64">
+          <div><b>GPS SPL</b><div class="muted" id="appVersion"></div></div>
+        </div>
+        <p class="ptext">Itinéraires calculés pour ton gabarit (hauteur, poids, largeur, longueur, ADR) puis vérifiés avec les panneaux poids lourds connus dans OpenStreetMap. <b>La signalisation routière prime toujours.</b></p>
+        <p class="ptext muted">Sources : TomTom (trafic, itinéraire camion), OpenStreetMap et Valhalla, Base Adresse Nationale, Photon.</p>
+        <div class="glabel">Diagnostic</div>
+        <div class="diag" id="diag"></div>
+        <button id="diagCopy" class="secondary wide"><span data-ico="copy"></span>Copier le diagnostic</button>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- ============ Enregistrer un lieu ============ -->
+<div id="favDialog" class="modal" hidden>
   <div class="mcard">
-    <div class="mhead"><h2>Mon véhicule</h2><button class="iconbtn" data-close aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    <div class="field"><label>Type</label><select id="vPreset"></select></div>
-    <div class="grid2">
-      <div class="field"><label>Hauteur (m)</label><input id="vHeight" inputmode="decimal"></div>
-      <div class="field"><label>Largeur (m)</label><input id="vWidth" inputmode="decimal"></div>
-      <div class="field"><label>Longueur (m)</label><input id="vLength" inputmode="decimal"></div>
-      <div class="field"><label>Poids total (t)</label><input id="vWeight" inputmode="decimal"></div>
-      <div class="field"><label>Charge / essieu (t)</label><input id="vAxle" inputmode="decimal"></div>
-      <div class="field"><label>Nombre d'essieux</label><input id="vAxles" inputmode="numeric"></div>
+    <div class="grab" aria-hidden="true"></div>
+    <div class="mhead"><h2 id="favTitle">Enregistrer ce lieu</h2><button class="iconbtn" data-close aria-label="Fermer"><span data-ico="close"></span></button></div>
+    <div class="favplace"><span class="mico" data-ico="pin"></span><div class="dtxt"><b id="favPlaceName"></b><div id="favPlaceSub" class="dsub"></div></div></div>
+    <div id="favKind" class="seg" role="radiogroup">
+      <button data-k="home" role="radio"><span data-ico="home"></span>Maison</button>
+      <button data-k="depot" role="radio"><span data-ico="depot"></span>Dépôt</button>
+      <button data-k="fav" role="radio"><span data-ico="star"></span>Favori</button>
     </div>
-    <label class="switch"><span>Matières dangereuses (ADR)</span><input type="checkbox" id="vHazmat"></label>
-    <label class="switch"><span>Éviter les péages</span><input type="checkbox" id="vTolls"></label>
-    <label class="switch"><span>Éviter les autoroutes</span><input type="checkbox" id="vHighways"></label>
-    <label class="switch"><span>Éviter les ferries</span><input type="checkbox" id="vFerry"></label>
-    <div class="field"><label>Vitesse max du véhicule (km/h)</label><input id="vSpeed" inputmode="numeric"></div>
-    <div class="field"><label>Calcul d'itinéraire</label>
-      <select id="vEngine">
-        <option value="tomtom">TomTom – trafic en temps réel (recommandé)</option>
-        <option value="osm">OpenStreetMap – sans trafic</option>
-      </select></div>
-    <div class="field"><label>Clé TomTom (trafic et itinéraire camion)</label>
-      <input id="vKey" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Colle ta clé ici">
-      <div class="hint">Une clé est déjà intégrée. Colle une autre clé seulement si tu veux la remplacer.</div></div>
-    <button id="vSave" class="primary">Enregistrer</button>
-    <div class="hint" id="appVersion" style="text-align:center;margin-top:12px"></div>
-    <div class="diag" id="diag"></div>
+    <div id="favNameField" class="field"><label for="favName">Nom du favori</label><input id="favName" autocomplete="off" enterkeyhint="done"></div>
+    <div id="favReplace" class="hint" hidden></div>
+    <button id="favSave" class="primary wide">Enregistrer</button>
   </div>
 </div>
 
-<!-- Liste des étapes -->
+<!-- ============ Liste des étapes ============ -->
 <div id="stepsPanel" class="modal" hidden>
   <div class="mcard tall">
-    <div class="mhead"><h2>Étapes</h2><button class="iconbtn" data-close aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="grab" aria-hidden="true"></div>
+    <div class="mhead"><h2>Étapes</h2><button class="iconbtn" data-close aria-label="Fermer"><span data-ico="close"></span></button></div>
     <div id="stepsList"></div>
   </div>
 </div>
 
-<!-- Avertissement premier lancement -->
-<div id="disclaimer" class="modal" hidden>
+<!-- ============ Avertissement premier lancement ============ -->
+<div id="disclaimer" class="modal center" hidden>
   <div class="mcard">
+    <div class="locico" data-ico="truck"></div>
     <h2>GPS SPL</h2>
-    <p>Cet itinéraire tient compte de la <b>hauteur, du poids, de la largeur, de la longueur et des interdictions poids lourds</b> connues dans OpenStreetMap.</p>
+    <p>Les itinéraires tiennent compte de la <b>hauteur, du poids, de la largeur, de la longueur et des interdictions poids lourds</b> connues dans OpenStreetMap et TomTom.</p>
     <p class="muted">Les données peuvent être incomplètes ou erronées. <b>La signalisation routière prime toujours.</b> Ne manipule pas le téléphone en roulant.</p>
-    <button id="discOk" class="primary">J'ai compris</button>
+    <button id="discOk" class="primary wide">J'ai compris</button>
   </div>
 </div>
 
-<!-- Localisation obligatoire -->
-<div id="locGate" class="modal" hidden>
+<!-- ============ Localisation obligatoire ============ -->
+<div id="locGate" class="modal center" hidden>
   <div class="mcard locgate">
-    <div class="locico"><svg viewBox="0 0 24 24"><path d="M12 2l7 19-7-4-7 4z"/></svg></div>
+    <div class="locico" data-ico="locate"></div>
     <h2>Active ta localisation</h2>
     <p>Le GPS SPL a besoin de ta position pour calculer tes itinéraires et te guider.</p>
     <p id="locHelp" class="lochelp" hidden></p>
-    <button id="locBtn" class="primary">Activer la localisation</button>
+    <button id="locBtn" class="primary wide">Activer la localisation</button>
   </div>
 </div>
 
-<div id="toast"></div>
+<div id="toast" role="status"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5/dist/maplibre-gl.js"></script>
 <script type="module" src="js/main.js"></script>

@@ -83,8 +83,25 @@ export function spokenDist(m) {
     return `${Math.max(50, r)} mètres`;
   }
   const km = Math.max(1, Math.round(m / 500) / 2);
-  if (km === 1) return "1 kilomètre";
-  return `${String(km).replace(".", ",")} kilomètres`;
+  return `${String(km).replace(".", ",")} kilomètre${km < 2 ? "" : "s"}`; // « 1,5 kilomètre » (singulier sous 2)
+}
+
+/** Corrige les tournures TomTom (« la premier sortie », « tout droit à Rue X ») */
+export function fixFr(s) {
+  return String(s || "")
+    .replace(/\bla premier sortie\b/g, "la première sortie")
+    .replace(/\bPrenez la (?=(Avenue|Rue|Route|Place|Boulevard|Allée|Impasse|Chemin|Quai|Voie|Autoroute|Rocade|Bretelle|Périphérique|Contournement|Pont|Cours|Esplanade|Passage|Promenade|Sente|Square|Traverse)\b)/g, "Prenez ")
+    .replace(/\b(gauche|droite|tout droit) à (?=\S)/g, "$1 sur ");
+}
+
+const SMALL = { ST: "Saint", STE: "Sainte", EN: "en", LE: "le", LA: "la", LES: "les", DE: "de", DU: "du", DES: "des", ET: "et", SUR: "sur", AUX: "aux" };
+/** Version « à dire » : sans numéros européens ni barres obliques, panneaux en minuscules (« vers PARIS » -> « vers Paris ») */
+export function speakable(s) {
+  return fixFr(s)
+    .replace(/\/E ?\d+(?![\p{L}\d])/gu, "")          // A46/E15/E70 -> A46 (numéros européens inutiles à l'oral)
+    .replace(/(\S)\/(?=\S)/g, "$1, ")                // Avenue X/D57 -> Avenue X, D57
+    // (sans lookbehind : non supporté avant iOS 16.4)
+    .replace(/(^|[^\p{L}\d])(\p{Lu}{2,})(?![\p{L}\d])/gu, (m, pre, w) => pre + (SMALL[w] ?? (w.length < 3 ? w : w[0] + w.slice(1).toLowerCase())));
 }
 
 let toastT;

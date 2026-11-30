@@ -1,33 +1,50 @@
 import { $, esc, toast, dist, bearing, pointAlong, fmtDist, fmtDur, fmtClock, clamp, smoothLine } from "./util.js";
-import { vehicle, chipText, initVehiclePanel } from "./vehicle.js";
+import { vehicle, chipText, initVehiclePanel, vehicleSummary, routeSummary } from "./vehicle.js";
 import { getRoutes, maneuverSvg } from "./route.js";
+import { ttTraffic } from "./tomtom.js";
 import { Navigator, voice } from "./nav.js";
 import { initSearch, reverse } from "./search.js";
 import { RestrictionLayer } from "./restrictions.js";
-import { buildStyle } from "./mapstyle.js";
+import { buildStyle, routeLayers, routeWidth } from "./mapstyle.js";
+import { installMapIcons } from "./mapicons.js";
+import { openStreetView, STREET_ICON } from "./mapstreet.js";
 import { verifyAndFix } from "./verify.js";
 import { TrafficLayer } from "./traffic.js";
+import { I, paintIcons } from "./ui-icons.js";
+import { favs, SPECIAL, openSaveDialog, initSaveDialog } from "./ui-favs.js";
+import { prefs } from "./ui-prefs.js";
+import { renderBanner, currentRoadHtml } from "./ui-nav.js";
+import { routeCardsHtml, routeMiniText, loadingHtml, RouteBubbles } from "./ui-routes.js";
+import { dismissable, collapsible } from "./ui-sheet.js";
+
+const APP_VERSION = 11;
+paintIcons();
 
 /* ================= état ================= */
-let mode = "browse";          // browse | preview | nav
+let mode = "browse";          // browse | preview | nav | arrived
 let myPos = null;             // {lon, lat, acc, speed}
 let lastMovePos = null, heading = null;
 let dest = null;              // {name, sub, lon, lat}
 let routes = [], sel = 0;
 let nav = null, navRoute = null, follow = true;
-let sim = null, rerouting = false, lastReroute = 0, arrivedAt = 0;
+let sim = null, rerouting = false, lastReroute = 0;
 let startIsGuess = false;
 
 /* ================= carte ================= */
 const autoTheme = () => { const h = new Date().getHours(); return h >= 20 || h < 7 ? "night" : "day"; };
-let theme = localStorage.getItem("gpsspl-theme") || autoTheme();
+const wantedTheme = () => (prefs.themeMode === "auto" ? autoTheme() : prefs.themeMode);
+let theme = wantedTheme();
 document.documentElement.dataset.theme = theme;
 
 const map = new maplibregl.Map({
   container: "map", style: buildStyle(theme), center: [2.4, 46.6], zoom: 5.2,
-  attributionControl: { compact: true }, dragRotate: true, pitchWithRotate: true, maxPitch: 65,
+  attributionControl: false, dragRotate: true, pitchWithRotate: true, maxPitch: 65,
 });
+installMapIcons(map); // cartouches, pictos, flèches dessinés à la demande (styleimagemissing)
 map.touchZoomRotate.enableRotation();
+// crédits de la carte : bouton « i » en bas à gauche (replié pour ne pas couvrir les boutons)
+map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-left");
+map.once("load", () => document.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show"));
 
 const restr = new RestrictionLayer(map, $("fabRestr"));
 const traffic = new TrafficLayer(map, $("fabTraffic"), () => theme);
@@ -37,18 +54,13 @@ let jamData = { type: "FeatureCollection", features: [] };
 map.on("style.load", () => {
   const firstSymbol = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
   map.addSource("routes", { type: "geojson", data: routeData });
-  map.addLayer({ id: "route-alt", type: "line", source: "routes", filter: ["==", ["get", "sel"], 0],
-    layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#8b95a7", "line-width": 7, "line-opacity": 0.8 } }, firstSymbol);
-  map.addLayer({ id: "route-casing", type: "line", source: "routes", filter: ["==", ["get", "sel"], 1],
-    layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": theme === "night" ? "#e0f2fe" : "#0b5fae", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 7, 16, 16] } }, firstSymbol);
-  map.addLayer({ id: "route-main", type: "line", source: "routes", filter: ["==", ["get", "sel"], 1],
-    layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": theme === "night" ? "#38bdf8" : "#1f8ef1", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 4, 16, 11] } }, firstSymbol);
+  for (const l of routeLayers(theme)) map.addLayer(l, firstSymbol);
   // bouchons sur l'itinéraire (données TomTom)
   map.addSource("route-jams", { type: "geojson", data: jamData });
   map.addLayer({ id: "route-jam", type: "line", source: "route-jams",
     layout: { "line-cap": "round", "line-join": "round" },
     paint: { "line-color": ["match", ["get", "level"], 1, "#ffcc00", 2, "#ff9500", 3, "#ff3b30", 4, "#b0001e", "#ff9500"],
-      "line-width": ["interpolate", ["linear"], ["zoom"], 8, 4, 16, 11] } }, firstSymbol);
+      "line-width": routeWidth() } }, "route-arrows");
   traffic.addLayers("route-alt");
   restr.addLayers();
 });
@@ -87,12 +99,16 @@ function drawRoutes(list, selected) {
   map.getSource("route-jams")?.setData(jamData);
 }
 
-$("fabTheme").onclick = () => {
-  theme = theme === "day" ? "night" : "day";
-  localStorage.setItem("gpsspl-theme", theme);
+/** Thème : auto (selon l'heure), jour ou nuit. Revérifié chaque minute en mode auto. */
+function applyTheme() {
+  const t = wantedTheme();
+  if (t === theme) return;
+  theme = t;
   document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "night" ? "#1d2630" : "#1fb2f5");
   map.setStyle(buildStyle(theme), { diff: false });
-};
+}
+setInterval(applyTheme, 60000);
 
 /* ---- marqueurs ---- */
 const meEl = document.createElement("div");
@@ -104,69 +120,281 @@ function placeMe(lonlat, rot) {
   meMarker.setLngLat(lonlat).setRotation(rot ?? 0);
   if (!meShown) { meMarker.addTo(map); meShown = true; }
 }
-const destMarker = new maplibregl.Marker({ color: "#ef4444" });
+const destEl = document.createElement("div");
+destEl.className = "destpin";
+destEl.innerHTML = `<svg viewBox="0 0 40 52"><path d="M20 50s16-14.5 16-29A16 16 0 0 0 4 21c0 14.5 16 29 16 29z"/><circle cx="20" cy="20" r="6"/></svg>`;
+const destMarker = new maplibregl.Marker({ element: destEl, anchor: "bottom" });
+const bubbles = new RouteBubbles(map, (i) => selectRoute(i));
 
-/* ================= interface ================= */
+/* ================= interface : feuille du bas ================= */
 const sheet = $("sheet");
-new ResizeObserver(() => document.documentElement.style.setProperty("--sheet-h", (sheet.classList.contains("empty") ? 0 : sheet.offsetHeight) + "px")).observe(sheet);
+const MODES = ["browse", "preview", "nav", "arrived"];
+const sideLayout = matchMedia("(orientation: landscape) and (max-height: 560px)");
+const isSide = () => sideLayout.matches;
+function updateSheetH() {
+  document.documentElement.style.setProperty("--sheet-h", (isSide() ? 0 : sheet.offsetHeight) + "px");
+  // feuille haute (aperçu détaillé) : les boutons ronds n'ont plus la place
+  document.body.classList.toggle("tall-sheet", !isSide() && sheet.offsetHeight > innerHeight - 330);
+}
+new ResizeObserver(updateSheetH).observe(sheet);
+sideLayout.addEventListener?.("change", () => { updateSheetH(); if (mode === "nav" && lastState) navCamera(lastState.snapped, lastState.heading, myPos?.speed); });
+new ResizeObserver(() => document.documentElement.style.setProperty("--banner-h", $("banner").offsetHeight + "px")).observe($("banner"));
+
+// feuille repliable : aperçu (glisser vers le bas = plus de carte) et navigation (options masquées)
+const navSheet = collapsible(sheet, [$("sheetGrab"), $("navSum"), $("pvHead")], {
+  enabled: () => mode === "nav" || (mode === "preview" && routes.length > 0),
+  onChange: (c) => {
+    $("navMore").setAttribute("aria-label", c ? "Plus d'options" : "Masquer les options");
+    if (mode === "preview") { updateSheetH(); setTimeout(() => fitRoute(routes[sel], routes), 60); }
+  },
+});
+$("navMore").onclick = () => navSheet.setCollapsed(!navSheet.collapsed);
 
 function setMode(m) {
   mode = m;
-  document.body.className = "mode-" + m;
+  document.body.classList.remove(...MODES.map((x) => "mode-" + x));
+  document.body.classList.add("mode-" + m);
+  $("home").hidden = m !== "browse";
   $("preview").hidden = m !== "preview";
   $("navbar").hidden = m !== "nav";
+  $("arrival").hidden = m !== "arrived";
   $("speed").hidden = m !== "nav";
+  $("roadName").hidden = true;
   $("recenter").hidden = true;
-  updateSheet();
+  navSheet.setCollapsed(m === "nav");
+  if (m !== "preview") bubbles.clear();
+  updateSheetH();
 }
-function updateSheet() {
-  const empty = $("preview").hidden && $("navbar").hidden && $("loading").hidden;
-  sheet.classList.toggle("empty", empty);
-  document.documentElement.style.setProperty("--sheet-h", (empty ? 0 : sheet.offsetHeight) + "px");
-}
-function loading(on, txt) {
-  $("loading").hidden = !on;
-  if (txt) $("loadingTxt").textContent = txt;
-  if (on) $("preview").hidden = true;
-  updateSheet();
-}
-document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => (b.closest(".modal").hidden = true)));
-document.querySelectorAll(".modal").forEach((m) => m.addEventListener("click", (e) => { if (e.target === m && m.id !== "disclaimer") m.hidden = true; }));
 
-function refreshChip() {
-  $("vehChip").innerHTML = chipText();
-}
+/* ---- fenêtres (étapes, favori, avertissement…) ---- */
+function closeModal(m) { m.hidden = true; }
+document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => closeModal(b.closest(".modal"))));
+document.querySelectorAll(".modal").forEach((m) => {
+  m.addEventListener("click", (e) => { if (e.target === m && !m.classList.contains("center")) closeModal(m); });
+  const card = m.querySelector(".mcard");
+  if (!m.classList.contains("center")) dismissable(card, [card.querySelector(".grab"), card.querySelector(".mhead")], () => closeModal(m));
+});
+initSaveDialog();
+
+/* ---- pastille véhicule ---- */
+function refreshChip() { $("vehChip").innerHTML = chipText(); }
 refreshChip();
-const APP_VERSION = 10;
-$("appVersion").textContent = "GPS SPL – version " + APP_VERSION;
+$("vehChip").onclick = () => openMenu("vehicle");
+$("btnMenu").onclick = () => openMenu("main");
 
-/* ---- diagnostic (visible dans « Mon véhicule ») : aide à comprendre un souci sur le téléphone ---- */
+/* ---- accueil : « Où va-t-on ? » + favoris en un appui ---- */
+const quick = [];
+function renderQuickFavs() {
+  quick.length = 0;
+  let html = "";
+  const unset = ["home", "depot"].filter((k) => !favs.special(k));
+  for (const k of ["home", "depot"]) {
+    const f = favs.special(k);
+    if (!f) continue;
+    quick.push({ place: favs.asPlace(k, f) });
+    html += `<button class="qfav" data-q="${quick.length - 1}">${I[SPECIAL[k].ico]}<span>${SPECIAL[k].label}</span></button>`;
+  }
+  for (const f of favs.list().slice(0, 10)) {
+    quick.push({ place: favs.asPlace("fav", f) });
+    html += `<button class="qfav" data-q="${quick.length - 1}">${I.star}<span>${esc(f.label || f.name)}</span></button>`;
+  }
+  // raccourcis pas encore définis : en dernier, avec « Ajouter » tant qu'il n'y a rien d'autre
+  for (const k of unset) {
+    quick.push({ set: k });
+    html += `<button class="qfav unset" data-q="${quick.length - 1}" aria-label="Ajouter l'adresse ${SPECIAL[k].label}">${I.plus}<span>${SPECIAL[k].label}</span></button>`;
+  }
+  $("quickFavs").innerHTML = html;
+}
+renderQuickFavs();
+favs.onChange(() => { renderQuickFavs(); renderMenuMain(); if (!$("menu").hidden && curPage === "favs") renderFavPage(); paintStars(); });
+$("quickFavs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-q]"); if (!b) return;
+  const it = quick[+b.dataset.q];
+  if (it.set) search.open({ pick: it.set });
+  else setDestination(it.place);
+});
+$("whereTo").onclick = () => search.open();
+
+/* ================= recherche ================= */
+const search = initSearch(
+  () => myPos || { lon: map.getCenter().lng, lat: map.getCenter().lat },
+  async (place, purpose, raw) => {
+    if (raw && raw._here) { // « Ma position actuelle » : on cherche l'adresse
+      const r = await reverse(place.lon, place.lat);
+      place = { ...r, lon: place.lon, lat: place.lat };
+    }
+    if (purpose === "home" || purpose === "depot") { favs.setSpecial(purpose, place); toast(`${SPECIAL[purpose].label} : ${place.name}`); }
+    else if (purpose === "fav") openSaveDialog(place, { kind: "fav" });
+    else { if (!$("menu").hidden) closeMenu(); setDestination(place); }
+  },
+  () => myPos);
+
+/* ================= menu et réglages ================= */
+const menu = $("menu");
+let curPage = "main", menuDirty = false;
+const PAGES = ["main", "vehicle", "route", "favs", "voice", "display", "about"];
+
+function renderMenuMain() {
+  $("sumVehicle").textContent = vehicleSummary();
+  $("sumRoute").textContent = routeSummary();
+  const n = favs.count();
+  $("sumFavs").textContent = n ? `${n} lieu${n > 1 ? "x" : ""} enregistré${n > 1 ? "s" : ""}` : "Maison, dépôt, clients…";
+  $("sumVoice").textContent = voice.muted ? "Coupée" : `Activée · volume ${Math.round((prefs.get("volume") ?? 1) * 100)} %`;
+  $("voiceIco").innerHTML = voice.muted ? I.voiceOff : I.voice;
+  const tm = prefs.themeMode;
+  $("sumDisplay").textContent = [tm === "auto" ? "Thème auto" : tm === "night" ? "Nuit" : "Jour", prefs.get("view") === "2d" ? "2D" : "3D",
+    traffic.on ? "trafic" : "", restr.on ? "restrictions" : ""].filter(Boolean).join(" · ");
+  $("sumAbout").textContent = `Version ${APP_VERSION} · diagnostic`;
+}
+function openMenu(page = "main") {
+  renderMenuMain();
+  showPage(page);
+  menu.hidden = false;
+}
+function closeMenu() {
+  document.activeElement?.blur?.();
+  menu.hidden = true;
+  if (menuDirty) { menuDirty = false; if (mode === "preview" && dest) computeRoutes(); }
+}
+function showPage(name) {
+  curPage = name;
+  menu.querySelectorAll(".mpage").forEach((p) => (p.hidden = p.dataset.page !== name));
+  menu.querySelector(`.mpage[data-page="${name}"] .pbody`)?.scrollTo(0, 0);
+  if (name === "main") renderMenuMain();
+  if (name === "vehicle") vp.fillVehicle();
+  if (name === "route") vp.fillRoute();
+  if (name === "favs") renderFavPage();
+  if (name === "voice") fillVoice();
+  if (name === "display") fillDisplay();
+  if (name === "about") renderDiag();
+}
+menu.addEventListener("click", (e) => {
+  if (e.target === menu) return closeMenu();
+  const go = e.target.closest("[data-go]");
+  if (go) return showPage(go.dataset.go);
+  if (e.target.closest("[data-back]")) return curPage === "main" ? closeMenu() : showPage("main");
+});
+// glisser de droite à gauche sur le menu : le refermer (comme un tiroir)
+(() => {
+  let sx = null, sy = 0;
+  menu.addEventListener("touchstart", (e) => { if (e.touches.length === 1 && !e.target.closest("input,select,.range")) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; } }, { passive: true });
+  menu.addEventListener("touchend", (e) => {
+    if (sx == null) return;
+    const t = e.changedTouches[0], dx = t.clientX - sx, dy = Math.abs(t.clientY - sy);
+    sx = null;
+    if (dx < -90 && dy < 60) closeMenu();
+    else if (dx > 90 && dy < 60 && curPage !== "main") showPage("main");
+  }, { passive: true });
+})();
+for (const p of PAGES) if (!menu.querySelector(`.mpage[data-page="${p}"]`)) console.warn("page de menu manquante", p);
+
+/* Mon véhicule + Itinéraire */
+const vp = initVehiclePanel(({ what, keyChanged }) => {
+  refreshChip(); renderMenuMain();
+  if (what === "vehicle") { restr.render(); toast("Véhicule enregistré"); showPage("main"); }
+  if (keyChanged) traffic.keyChanged();
+  if (dest && mode === "preview") menuDirty = true;
+});
+
+/* Favoris */
+const favRows = [];
+function renderFavPage() {
+  favRows.length = 0;
+  const line = (ico, title, sub, acts, cls = "") => {
+    favRows.push(acts);
+    const i = favRows.length - 1;
+    return `<div class="frow ${cls}" data-f="${i}">
+      <button class="fmain" data-fa="go"><span class="mico">${I[ico]}</span><span class="mtxt"><b>${esc(title)}</b><small>${esc(sub)}</small></span></button>
+      ${acts.edit ? `<button class="iconbtn" data-fa="edit" aria-label="Modifier">${I.edit}</button>` : ""}
+      ${acts.del ? `<button class="iconbtn" data-fa="del" aria-label="Supprimer">${I.trash}</button>` : ""}
+    </div>`;
+  };
+  let html = `<div class="glabel">Raccourcis</div>`;
+  for (const k of ["home", "depot"]) {
+    const f = favs.special(k);
+    html += f
+      ? line(SPECIAL[k].ico, SPECIAL[k].label, [f.name, f.sub].filter(Boolean).join(", "), { go: () => goFav(favs.asPlace(k, f)), edit: () => search.open({ pick: k }), del: () => { favs.clearSpecial(k); toast(`${SPECIAL[k].label} supprimé${k === "home" ? "e" : ""}`); } })
+      : line(SPECIAL[k].ico, SPECIAL[k].label, "Touche pour ajouter l'adresse", { go: () => search.open({ pick: k }) }, "unset");
+  }
+  const list = favs.list();
+  html += `<div class="glabel">Mes lieux</div>`;
+  if (!list.length) html += `<div class="hint pad">Aucun lieu pour l'instant. Touche l'étoile à côté d'un résultat de recherche, ou ajoute un lieu ci-dessous.</div>`;
+  for (const f of list)
+    html += line("star", f.label || f.name, [f.name !== f.label ? f.name : "", f.sub].filter(Boolean).join(", "), {
+      go: () => goFav(favs.asPlace("fav", f)), edit: () => openSaveDialog(f, { renameId: f.id }), del: () => { favs.remove(f.id); toast("Favori supprimé"); } });
+  $("favList").innerHTML = html;
+}
+function goFav(place) { closeMenu(); setDestination(place); }
+$("favList").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-fa]"); if (!b) return;
+  const acts = favRows[+b.closest("[data-f]").dataset.f];
+  if (b.dataset.fa === "del" && !b.classList.contains("confirm")) {
+    // premier appui : le bouton passe au rouge, il faut appuyer une 2e fois
+    b.classList.add("confirm"); b.setAttribute("aria-label", "Confirmer la suppression");
+    setTimeout(() => b.classList.remove("confirm"), 3000);
+    return;
+  }
+  acts[b.dataset.fa]?.();
+});
+$("favAdd").onclick = () => search.open({ pick: "fav" });
+
+/* Voix */
+function fillVoice() {
+  $("vVoice").checked = !voice.muted;
+  $("vVolume").value = Math.round((prefs.get("volume") ?? 1) * 100);
+  $("vVolume").disabled = voice.muted;
+}
+$("vVoice").onchange = () => { if ($("vVoice").checked === voice.muted) voice.toggle(); muteLabel(); fillVoice(); };
+$("vVolume").oninput = () => prefs.set("volume", +$("vVolume").value / 100);
+$("vTest").onclick = () => {
+  if (voice.muted) return toast("Le guidage vocal est coupé");
+  voice.say("Dans 300 mètres, au rond-point, prenez la deuxième sortie.");
+};
+
+/* Affichage */
+const paintSeg = (id, v) => $(id).querySelectorAll("[data-v]").forEach((b) => { const on = b.dataset.v === v; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+function fillDisplay() {
+  paintSeg("dTheme", prefs.themeMode);
+  paintSeg("dView", prefs.get("view") || "3d");
+  $("dTraffic").checked = traffic.on;
+  $("dRestr").checked = restr.on;
+}
+$("dTheme").onclick = (e) => { const b = e.target.closest("[data-v]"); if (!b) return; prefs.themeMode = b.dataset.v; applyTheme(); fillDisplay(); };
+$("dView").onclick = (e) => {
+  const b = e.target.closest("[data-v]"); if (!b) return;
+  prefs.set("view", b.dataset.v); fillDisplay();
+  if (mode === "nav" && lastState) navCamera(lastState.snapped, lastState.heading, myPos?.speed);
+};
+$("dTraffic").onchange = () => { if ($("dTraffic").checked !== traffic.on) traffic.toggle(); fillDisplay(); };
+$("dRestr").onchange = () => { if ($("dRestr").checked !== restr.on) restr.toggle(); fillDisplay(); };
+
+/* À propos + diagnostic : aide à comprendre un souci sur le téléphone */
+$("appVersion").textContent = "Version " + APP_VERSION;
 const diag = { errors: [], trafficTiles: 0, trafficErrors: 0 };
 window.addEventListener("error", (e) => diag.errors.push((e.message || "erreur") + (e.filename ? " @" + e.filename.split("/").pop() + ":" + e.lineno : "")));
 window.addEventListener("unhandledrejection", (e) => diag.errors.push("promesse : " + (e.reason?.message || e.reason)));
 map.on("sourcedata", (e) => { if (e.sourceId === "traffic-flow" && e.tile) diag.trafficTiles++; });
 map.on("error", (e) => { if (e.sourceId === "traffic-flow" || /tomtom/.test(e.error?.url || e.error?.message || "")) diag.trafficErrors++; else diag.errors.push("carte : " + (e.error?.message || "?")); });
-function renderDiag() {
+function diagRows() {
   const standalone = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
-  const rows = [
+  return [
+    ["Version", String(APP_VERSION)],
     ["Mode", standalone ? "app écran d'accueil" : "navigateur"],
-    ["Trafic", (traffic.on ? "activé" : "désactivé") + ` · ${diag.trafficTiles} tuiles reçues · ${diag.trafficErrors} erreurs`],
+    ["Calcul", vehicle.engine === "osm" ? "OpenStreetMap" : "TomTom"],
+    ["Trafic", (traffic.on ? "activé" : "désactivé") + (traffic.suspended ? ` · suspendu (${ttTraffic.reason})` : "") + ` · ${diag.trafficTiles} tuiles reçues · ${diag.trafficErrors} erreurs · ${traffic.calls} requêtes incidents`],
     ["Couche trafic", map.getLayer("traffic-flow") ? "présente" : "absente"],
-    ["Routes trafic visibles", map.getLayer("traffic-flow") ? map.queryRenderedFeatures({ layers: ["traffic-flow"] }).length : 0],
+    ["Routes trafic visibles", String(map.getLayer("traffic-flow") ? map.queryRenderedFeatures({ layers: ["traffic-flow"] }).length : 0)],
     ["Position", myPos ? `ok (±${Math.round(myPos.acc || 0)} m)` : "aucune"],
     ["Dernière erreur", diag.errors.at(-1) || "aucune"],
   ];
-  $("diag").innerHTML = rows.map(([k, v]) => `<div><b>${esc(k)}</b><span>${esc(v)}</span></div>`).join("");
 }
-$("vehChip").addEventListener("click", () => setTimeout(renderDiag, 50));
-initVehiclePanel((keyChanged) => {
-  refreshChip(); restr.render();
-  if (keyChanged) traffic.keyChanged();
-  toast("Véhicule enregistré");
-  if (mode === "preview" && dest) computeRoutes();
-});
-
-const search = initSearch(() => myPos || { lon: map.getCenter().lng, lat: map.getCenter().lat }, (place) => setDestination(place));
+function renderDiag() {
+  $("diag").innerHTML = diagRows().map(([k, v]) => `<div><b>${esc(k)}</b><span>${esc(v)}</span></div>`).join("");
+}
+$("diagCopy").onclick = async () => {
+  const txt = diagRows().map(([k, v]) => `${k} : ${v}`).join("\n") + (diag.errors.length > 1 ? "\nErreurs :\n" + diag.errors.slice(-5).join("\n") : "");
+  try { await navigator.clipboard.writeText(txt); toast("Diagnostic copié"); } catch { toast("Copie impossible sur ce téléphone"); }
+};
 
 /* ================= GPS ================= */
 /* La localisation est obligatoire : tant qu'elle n'est pas active, un écran bloque l'app. */
@@ -232,7 +460,7 @@ function handlePos(p) {
 }
 
 $("fabLocate").onclick = () => {
-  if (mode === "nav") { follow = true; $("recenter").hidden = true; return; }
+  if (mode === "nav") { recenter(); return; }
   if (!myPos) { showLocGate(0); return; }
   map.easeTo({ center: [myPos.lon, myPos.lat], zoom: Math.max(map.getZoom(), 15), bearing: 0, pitch: 0 });
 };
@@ -250,19 +478,23 @@ map.on("contextmenu", (e) => goHerePopup(e.lngLat));
 
 async function goHerePopup(ll) {
   if (mode === "nav") return;
-  const pop = new maplibregl.Popup({ closeButton: false, maxWidth: "240px" }).setLngLat(ll).setHTML(`<div class="muted">Recherche de l'adresse…</div>`).addTo(map);
+  const pop = new maplibregl.Popup({ closeButton: false, maxWidth: "300px" }).setLngLat(ll).setHTML(`<div class="muted">Recherche de l'adresse…</div>`).addTo(map);
   const r = await reverse(ll.lng, ll.lat);
   const place = { ...r, lon: ll.lng, lat: ll.lat };
   const div = document.createElement("div");
-  div.innerHTML = `<b>${esc(place.name)}</b><div class="muted">${esc(place.sub)}</div><button class="popgo">Itinéraire PL vers ici</button>`;
-  div.querySelector("button").onclick = () => { pop.remove(); search.setText(place.name); setDestination(place); };
+  div.className = "gohere";
+  div.innerHTML = `<b>${esc(place.name)}</b><div class="muted">${esc(place.sub)}</div>
+    <div class="popacts"><button class="popgo">Itinéraire PL vers ici</button><button class="popstreet" aria-label="Vue de la rue">${STREET_ICON}</button><button class="popstar" aria-label="Enregistrer ce lieu">${I.star}</button></div>`;
+  div.querySelector(".popgo").onclick = () => { pop.remove(); setDestination(place); };
+  div.querySelector(".popstreet").onclick = () => { pop.remove(); openStreetView(place.lon, place.lat, { title: place.name }); };
+  div.querySelector(".popstar").onclick = () => { pop.remove(); openSaveDialog(place); };
   pop.setDOMContent(div);
 }
 
 /* ================= itinéraire ================= */
 function setDestination(place) {
+  if (mode === "nav" || mode === "arrived") stopNav(true);
   dest = place;
-  search.setText(place.name);
   destMarker.setLngLat([place.lon, place.lat]).addTo(map);
   computeRoutes();
 }
@@ -274,20 +506,19 @@ async function computeRoutes() {
   startIsGuess = !from;
   if (!from) { const c = map.getCenter(); from = { lon: c.lng, lat: c.lat }; }
   lastFrom = from; navExclusions = [];
+  routes = []; drawRoutes([], 0); bubbles.clear();
   setMode("preview");
-  loading(true, "Calcul de l'itinéraire poids lourd…");
+  renderLoading();
   try {
     const rs = await getRoutes(from, dest, { heading: (myPos?.speed || 0) > 2 ? heading : null });
     if (my !== routeReq || mode !== "preview") return;
     routes = rs;
     sel = 0;
     drawRoutes(routes, sel);
-    loading(false);
     renderPreview();
-    fitRoute(routes[0]);
+    fitRoute(routes[0], routes);
   } catch (e) {
     if (my !== routeReq || mode !== "preview") return;
-    loading(false);
     renderPreview(e.message);
   }
 }
@@ -303,13 +534,17 @@ function checkRoute(r) {
   Promise.race([verifyAndFix(r, async (ex) => (await getRoutes(from, to, { alternates: 0, exclude: ex }))[0]), deadline])
     .then(async (res) => {
       if (dest !== to) return;
-      const st = { status: res.avoided.length ? "fixed" : res.remaining.length ? "warn" : "ok", avoided: res.avoided, remaining: res.remaining, exclusions: res.exclusions };
+      const st = { status: res.avoided.length ? "fixed" : res.remaining.length ? "warn" : "ok", avoided: res.avoided, remaining: res.remaining, exclusions: res.exclusions, allowed: res.allowed || [] };
       checks.set(r, st);
       if (res.exclusions.length) navExclusions = res.exclusions;
       if (mode === "nav" && navRoute === r && res.avoided.length && myPos) {
         // en route : on recalcule depuis la position actuelle en évitant les rues trouvées
         const nr = (await getRoutes(myPos, dest, { heading, alternates: 0, exclude: navExclusions }))[0];
         if (mode !== "nav" || navRoute !== r) return;
+        if (nr.exclusionsIgnored) { // aucun moteur ne sait l'éviter depuis ici : on garde le trajet et on prévient
+          toast("Attention : " + res.avoided.map((a) => `${a.name} (${a.reason})`).slice(0, 2).join(", ") + " – impossible à éviter d'ici", 6000);
+          return;
+        }
         checks.set(nr, { ...st, status: "fixed" });
         navRoute = nr; nav = new Navigator(nr); routes = [nr]; drawRoutes(routes, 0);
         voice.say("Itinéraire corrigé pour éviter une rue interdite à votre véhicule.");
@@ -324,74 +559,128 @@ function checkRoute(r) {
     .catch(() => { checks.set(r, { status: "error" }); if (mode === "preview") renderPreview(); });
 }
 
-function checkText(r) {
+/** Résultat de la vérification, du plus grave au plus rassurant */
+function checkHtml(r) {
   const c = checks.get(r);
-  const lst = (a) => a.slice(0, 3).map((x) => `${x.name} (${x.reason})`).join(", ") + (a.length > 3 ? `… (+${a.length - 3})` : "");
-  if (!c || c.status === "pending") return { cls: "pending", html: `<div class="spin sm"></div>Vérification des panneaux PL sur le trajet…` };
-  if (c.status === "error") return { cls: "warn", html: `<span>Vérification des panneaux indisponible (serveur saturé). Reste attentif à la signalisation.</span><button class="retry" data-retry>Réessayer</button>` };
-  const parts = [];
-  let cls = "ok";
-  if (c.avoided.length) parts.push(`Trajet corrigé : évite ${esc(lst(c.avoided))}.`);
+  const lst = (a) => `<ul>${a.slice(0, 4).map((x) => `<li><b>${esc(x.name || "Rue sans nom")}</b> <span>${esc(x.reason || "")}</span></li>`).join("")}${a.length > 4 ? `<li>et ${a.length - 4} autre${a.length > 5 ? "s" : ""}</li>` : ""}</ul>`;
+  const head = (ico, title, sub) => `<div class="chead"><span class="cico">${ico}</span><span class="ctxt"><b>${title}</b>${sub ? `<small>${sub}</small>` : ""}</span></div>`;
+  if (!c || c.status === "pending") return { cls: "pending", html: head(`<span class="spin sm"></span>`, "Vérification des panneaux PL…", "Contrôle des interdictions sur tout le trajet") };
+  if (c.status === "error") return { cls: "warn", html: head(I.warn, "Vérification indisponible", "Serveur saturé. Reste attentif à la signalisation.") + `<button class="retry" data-retry>${I.refresh}Réessayer</button>` };
   const atEnd = c.remaining.filter((x) => x.atEnd), stuck = c.remaining.filter((x) => !x.atEnd);
-  if (atEnd.length) { cls = "warn"; parts.push(`Départ ou arrivée dans une rue limitée : ${esc(lst(atEnd))}. Accès seulement si tu y livres.`); }
-  if (stuck.length) { cls = "bad"; parts.push(`Passage impossible à éviter : ${esc(lst(stuck))}.`); }
-  if (!parts.length) parts.push("Trajet vérifié : aucun panneau interdisant ton véhicule détecté.");
-  return { cls, html: parts.join("<br>") };
+  let html;
+  if (stuck.length) html = head(I.noentry, "Passage interdit sur le trajet", "Impossible à éviter automatiquement. Vérifie avant de partir.") + lst(stuck);
+  else if (atEnd.length) html = head(I.warn, "Accès limité au départ ou à l'arrivée", "Autorisé seulement si tu y livres.") + lst(atEnd);
+  else if (c.avoided.length) html = head(I.check, "Trajet corrigé et vérifié", `${c.avoided.length} rue${c.avoided.length > 1 ? "s" : ""} interdite${c.avoided.length > 1 ? "s" : ""} évitée${c.avoided.length > 1 ? "s" : ""}`);
+  else html = head(I.check, "Trajet vérifié", "Aucun panneau interdisant ton véhicule détecté");
+  // informations secondaires repliées
+  const more = [];
+  if ((stuck.length || atEnd.length) && c.avoided.length) more.push(`<div class="csub">Déjà évité :</div>` + lst(c.avoided));
+  if (stuck.length && atEnd.length) more.push(`<div class="csub">Accès limité (livraison) :</div>` + lst(atEnd));
+  if (!stuck.length && !atEnd.length && c.avoided.length) more.push(lst(c.avoided));
+  if (c.allowed?.length) more.push(`<div class="csub">« Sauf desserte » au départ / à l'arrivée (autorisé si tu y livres) :</div>` + lst(c.allowed));
+  if (more.length) html += `<details><summary>${stuck.length || atEnd.length || !c.avoided.length ? "Autres informations" : "Voir les rues évitées"}</summary>${more.join("")}</details>`;
+  return { cls: stuck.length ? "bad" : atEnd.length ? "warn" : "ok", html };
 }
 
-function fitRoute(r) {
-  const pad = { top: 140, bottom: sheet.offsetHeight + 30, left: 40, right: 70 };
-  map.fitBounds([[r.bbox[0], r.bbox[1]], [r.bbox[2], r.bbox[3]]], { padding: pad, bearing: 0, pitch: 0, duration: 800, maxZoom: 16 });
+function mapPad() {
+  const r = sheet.getBoundingClientRect();
+  if (isSide()) return { top: 40, bottom: 40, left: Math.round(r.right) + 30, right: 80 };
+  const top = Math.round($("top").getBoundingClientRect().bottom) + 30;
+  return { top, bottom: Math.round(innerHeight - r.top) + 30, left: 40, right: 80 };
+}
+const NOPAD = { top: 0, bottom: 0, left: 0, right: 0 };
+/** Cadre un itinéraire, ou tous ceux de l'aperçu (pour voir chaque alternative et sa bulle) */
+function fitRoute(r, all) {
+  if (!r) return;
+  const list = all && all.length ? all : [r];
+  const bb = list.reduce((a, x) => [Math.min(a[0], x.bbox[0]), Math.min(a[1], x.bbox[1]), Math.max(a[2], x.bbox[2]), Math.max(a[3], x.bbox[3])], [180, 90, -180, -90]);
+  if (Object.values(map.getPadding()).some((v) => v)) map.jumpTo({ padding: NOPAD });
+  map.fitBounds([[bb[0], bb[1]], [bb[2], bb[3]]], { padding: mapPad(), bearing: 0, pitch: 0, duration: 800, maxZoom: 16 });
 }
 
 function selectRoute(i) {
+  if (!routes[i]) return;
   sel = i; drawRoutes(routes, sel); renderPreview();
 }
 
-function renderPreview(error) {
+function paintStars() {
+  const m = dest && favs.match(dest);
+  $("pvStar").innerHTML = m ? I.starOn : I.star;
+  $("pvStar").classList.toggle("on", !!m);
+  $("pvStar").setAttribute("aria-label", m ? "Lieu enregistré" : "Enregistrer ce lieu");
+}
+function renderHead() {
   $("pvName").textContent = dest ? dest.name : "";
-  $("preview").hidden = false;
+  $("pvSub").textContent = dest ? dest.sub || "" : "";
+  $("pvMini").textContent = routes[sel] ? routeMiniText(routes[sel]) : "";
+  paintStars();
+}
+function renderLoading() {
+  renderHead();
+  $("pvRoutes").innerHTML = loadingHtml("Calcul de l'itinéraire poids lourd…");
+  $("pvCheck").hidden = true;
+  $("pvWarn").hidden = true;
+  $("btnGo").disabled = $("btnSim").disabled = $("btnSteps").disabled = true;
+  updateSheetH();
+}
+function renderPreview(error) {
+  renderHead();
   const warn = [];
   if (error) {
     $("pvRoutes").innerHTML = "";
-    warn.push(error);
+    warn.push(esc(error));
   } else {
-    $("pvRoutes").innerHTML = routes.map((r, i) => `
-      <div class="rcard ${i === sel ? "sel" : ""}" data-i="${i}">
-        <div><div class="big">${fmtDur(r.time)}</div>
-        <div class="sub">${fmtDist(r.length)} · arrivée ${fmtClock(Date.now() + r.time * 1000)}</div></div>
-        <div class="tags">${r.trafficDelay > 90 ? `<span class="tag jam">+${Math.round(r.trafficDelay / 60)} min bouchons</span>` : ""}${r.hasToll ? '<span class="tag toll">Péage</span>' : ""}${r.hasHighway ? '<span class="tag mw">Autoroute</span>' : ""}${r.hasFerry ? '<span class="tag">Ferry</span>' : ""}</div>
-      </div>`).join("");
+    $("pvRoutes").innerHTML = routeCardsHtml(routes, sel);
+    $("pvRoutes").classList.toggle("single", routes.length === 1);
     const r = routes[sel];
     const end = r.coords[r.coords.length - 1];
     const gap = dist(end, [dest.lon, dest.lat]);
-    if (gap > 150) warn.push(`Destination non accessible en PL : l'itinéraire s'arrête à ${fmtDist(gap)} (accès interdit ou restreint).`);
-    if (r.fallback) warn.push("TomTom indisponible : itinéraire OpenStreetMap, sans trafic.");
+    if (gap > 150) warn.push(`Destination non accessible en PL : l'itinéraire s'arrête à ${esc(fmtDist(gap))} (accès interdit ou restreint).`);
+    if (r.fallback) warn.push(/rue interdite/.test(r.fallbackWhy || "") ? "Itinéraire OpenStreetMap (sans trafic) : le trajet TomTom passait par une rue interdite à ton véhicule." : "TomTom indisponible : itinéraire OpenStreetMap, sans trafic.");
     if (r.destRestricted) warn.push("La destination est dans une rue interdite ou restreinte pour ton véhicule.");
     if (startIsGuess) warn.push("GPS pas encore disponible : départ = centre de la carte.");
+    bubbles.show(routes, sel);
   }
   const chk = $("pvCheck");
   if (error || !routes[sel]) chk.hidden = true;
   else {
     checkRoute(routes[sel]);
-    const t = checkText(routes[sel]);
+    const t = checkHtml(routes[sel]);
+    const open = chk.querySelector("details")?.open;
     chk.hidden = false; chk.className = "check " + t.cls; chk.innerHTML = t.html;
+    if (open && chk.querySelector("details")) chk.querySelector("details").open = true;
   }
   $("pvWarn").hidden = !warn.length;
-  $("pvWarn").innerHTML = warn.map(esc).join("<br>");
+  $("pvWarn").innerHTML = warn.join("<br>") + (error ? `<button class="retry" data-reroute>${I.refresh}Réessayer</button>` : "");
   $("pvWarn").classList.toggle("err", !!error);
   $("btnGo").disabled = $("btnSim").disabled = $("btnSteps").disabled = !!error;
-  updateSheet();
+  updateSheetH();
 }
 $("pvRoutes").addEventListener("click", (e) => { const c = e.target.closest("[data-i]"); if (c) selectRoute(+c.dataset.i); });
-$("pvClose").onclick = clearRoute;
+$("pvClose").onclick = () => clearRoute();
+$("pvStar").onclick = () => dest && openSaveDialog(dest);
+
+/* ---- vue de la rue (photos Panoramax, sinon lien Google Street View) ---- */
+/** cap d'arrivée sur la destination (dernier tronçon de l'itinéraire) : oriente le lien Google */
+function arrivalHeading() {
+  const c = (navRoute || routes[sel])?.coords;
+  return c && c.length > 1 ? bearing(c[c.length - 2], c[c.length - 1]) : undefined;
+}
+function streetViewDest() {
+  if (!dest) return;
+  if (mode === "nav" && myPos?.speed > 3) { toast("Vue de la rue disponible à l'arrêt"); return; }
+  openStreetView(dest.lon, dest.lat, { title: dest.name, heading: arrivalHeading() });
+}
+for (const id of ["pvStreet", "btnStreet", "arrStreet"]) { $(id).innerHTML = STREET_ICON; $(id).onclick = streetViewDest; }
 $("pvCheck").addEventListener("click", (e) => {
   if (!e.target.closest("[data-retry]") || !routes[sel]) return;
   checks.delete(routes[sel]); renderPreview();
 });
+$("pvWarn").addEventListener("click", (e) => { if (e.target.closest("[data-reroute]") && dest) computeRoutes(); });
 
 function clearRoute() {
-  routes = []; dest = null; drawRoutes([], 0); destMarker.remove(); search.setText("");
+  routeReq++;
+  routes = []; dest = null; drawRoutes([], 0); destMarker.remove(); bubbles.clear();
   setMode("browse");
 }
 
@@ -401,12 +690,14 @@ function showSteps() {
   if (!r) return;
   const done = mode === "nav" && lastState ? lastState.k : 0;
   $("stepsList").innerHTML = r.maneuvers.map((m, i) => `
-    <div class="step ${i < done ? "done" : ""}">
+    <div class="step ${i < done ? "done" : ""} ${i === done && mode === "nav" ? "cur" : ""}">
       <div class="si">${maneuverSvg(m.type)}</div>
       <div class="st">${esc(m.instruction)}</div>
       <div class="sd">${m.length ? fmtDist(m.length * 1000) : ""}</div>
     </div>`).join("");
   $("stepsPanel").hidden = false;
+  const cur = $("stepsList").querySelector(".cur");
+  if (cur) cur.scrollIntoView({ block: "center" });
 }
 $("btnSteps").onclick = showSteps;
 $("btnSteps2").onclick = showSteps;
@@ -423,13 +714,16 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 
 function startNav(simulate) {
   navRoute = routes[sel];
+  if (!navRoute) return;
   nav = new Navigator(navRoute);
   routes = [navRoute]; sel = 0; drawRoutes(routes, 0);
   follow = true; arrivedAt = 0;
+  navStart = { t: Date.now(), len: navRoute.length };
   setMode("nav");
   keepAwake(true);
   muteLabel();
-  const first = navRoute.maneuvers[0];
+  const first = navRoute.maneuvers[0], m1 = navRoute.maneuvers[1] || first;
+  renderBanner({ man: m1, next: navRoute.maneuvers[2], dMan: navRoute.cum[m1.idx] || 0, offRoute: false }, {});
   voice.say(first.verbal_pre_transition_instruction || first.instruction); // débloque aussi la voix sur iPhone
   if (simulate) startSim();
   else if (myPos) navUpdate(myPos);
@@ -438,30 +732,49 @@ function startNav(simulate) {
 $("btnGo").onclick = () => startNav(false);
 $("btnSim").onclick = () => startNav(true);
 
-function stopNav() {
+/** Arrête le guidage. keepDest : une nouvelle destination va être calculée juste après. */
+function stopNav(keepDest) {
   routeReq++;
   stopSim();
+  clearTimeout(arrivalTimer);
   nav = null; navRoute = null; lastState = null;
   keepAwake(false);
-  speechSynthesis?.cancel();
+  if (!keepDest) speechSynthesis?.cancel();
   document.body.classList.remove("offroute");
-  clearRoute();
+  if (!keepDest) clearRoute();
   map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, zoom: 15, duration: 600 });
   if (myPos) placeMe([myPos.lon, myPos.lat], heading);
 }
-$("btnStop").onclick = stopNav;
-const SPK = `<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>`;
-const SPK_OFF = `<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>`;
-function muteLabel() { $("btnMute").innerHTML = voice.muted ? SPK_OFF : SPK; }
+$("btnStop").onclick = () => stopNav();
+function muteLabel() {
+  $("fabMute").innerHTML = voice.muted ? I.voiceOff : I.voice;
+  $("fabMute").classList.toggle("muted", voice.muted);
+  $("fabMute").setAttribute("aria-label", voice.muted ? "Activer la voix" : "Couper la voix");
+}
 muteLabel();
-$("btnMute").onclick = () => { voice.toggle(); muteLabel(); };
+$("fabMute").onclick = () => { const m = voice.toggle(); muteLabel(); toast(m ? "Voix coupée" : "Voix activée", 1500); };
 
 map.on("movestart", (e) => {
   if (mode === "nav" && e.originalEvent) { follow = false; $("recenter").hidden = false; }
 });
-$("recenter").onclick = () => { follow = true; $("recenter").hidden = true; if (lastState) navCamera(lastState.snapped, lastState.heading, myPos?.speed); };
+function recenter() {
+  follow = true; $("recenter").hidden = true;
+  if (lastState) navCamera(lastState.snapped, lastState.heading, myPos?.speed, true);
+}
+$("recenter").onclick = recenter;
+$("fabOverview").onclick = () => {
+  if (mode !== "nav" || !navRoute) return;
+  follow = false; $("recenter").hidden = false;
+  const c = navRoute.coords, from = lastState ? Math.max(0, pointAlong(c, navRoute.cum, lastState.along).i) : 0;
+  const rest = c.slice(from);
+  const b = rest.reduce((a, p) => [Math.min(a[0], p[0]), Math.min(a[1], p[1]), Math.max(a[2], p[0]), Math.max(a[3], p[1])], [180, 90, -180, -90]);
+  const pad = isSide() ? { top: 40, bottom: 40, left: Math.round(sheet.getBoundingClientRect().right) + 30, right: 80 }
+    : { top: $("banner").offsetHeight + 40, bottom: sheet.offsetHeight + 40, left: 40, right: 80 };
+  map.jumpTo({ padding: NOPAD }); // le décalage de la vue guidage s'ajouterait sinon aux marges
+  map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: pad, bearing: 0, pitch: 0, duration: 800, maxZoom: 16 });
+};
 
-let lastState = null;
+let lastState = null, arrivedAt = 0, arrivalTimer = null, navStart = null;
 function navUpdate(p) {
   const st = nav.update(p);
   lastState = st;
@@ -472,14 +785,11 @@ function navUpdate(p) {
   navCamera(pos, hd, p.speed);
 
   // bandeau
-  const arrival = [4, 5, 6].includes(st.man.type);
-  $("bIcon").innerHTML = maneuverSvg(st.man.type);
-  $("bDist").textContent = fmtDist(st.dMan);
-  $("bInstr").textContent = arrival ? (st.man.verbal_transition_alert_instruction || st.man.instruction) : st.man.instruction;
-  const soon = st.next && !arrival && st.man.length * 1000 < 300;
-  $("bThen").hidden = !soon;
-  if (soon) $("bThen").innerHTML = `Puis ${maneuverSvg(st.next.type)}`;
+  renderBanner(st, { rerouting, sim: !!sim });
   document.body.classList.toggle("offroute", st.offRoute);
+  const road = st.offRoute ? "" : currentRoadHtml(navRoute, st.k);
+  $("roadName").hidden = !road;
+  if (road) $("roadName").innerHTML = road;
 
   // bas
   $("nEta").textContent = fmtClock(Date.now() + st.remTime * 1000);
@@ -488,22 +798,18 @@ function navUpdate(p) {
   $("speedVal").textContent = Math.round(Math.max(0, p.speed || 0) * 3.6);
 
   if (st.offRoute && !sim) reroute();
-  if (st.arrived && !arrivedAt) {
-    arrivedAt = Date.now();
-    $("bDist").textContent = "Arrivé";
-    toast("Vous êtes arrivé à destination", 4000);
-    setTimeout(() => { if (mode === "nav" && arrivedAt) stopNav(); }, 8000);
-  }
+  if (st.arrived && !arrivedAt) { arrivedAt = Date.now(); showArrival(); }
 }
 
-function navCamera(pos, hd, speed) {
-  if (!follow) return;
+function navCamera(pos, hd, speed, force) {
+  if (!follow && !force) return;
   const v = speed || 0;
-  const zoom = v > 22 ? 15.2 : v > 12 ? 16 : 17;
-  map.easeTo({
-    center: pos, bearing: hd ?? map.getBearing(), pitch: 55, zoom, duration: 950, easing: (t) => t,
-    padding: { top: Math.round(innerHeight * 0.4), bottom: sheet.offsetHeight + 10, left: 0, right: 0 },
-  });
+  const flat = prefs.get("view") === "2d";
+  const zoom = (v > 22 ? 15.2 : v > 12 ? 16 : 17) - (flat ? 0.6 : 0);
+  let padding;
+  if (isSide()) padding = { top: Math.round(innerHeight * 0.3), bottom: 10, left: Math.round(sheet.getBoundingClientRect().right), right: 0 };
+  else padding = { top: Math.round(innerHeight * (flat ? 0.3 : 0.4)), bottom: sheet.offsetHeight + 10, left: 0, right: 0 };
+  map.easeTo({ center: pos, bearing: hd ?? map.getBearing(), pitch: flat ? 0 : 55, zoom, duration: 950, easing: (t) => t, padding });
 }
 
 async function reroute() {
@@ -511,21 +817,48 @@ async function reroute() {
   rerouting = true; lastReroute = Date.now();
   const forNav = nav;
   voice.say("Recalcul de l'itinéraire.");
+  if (lastState) renderBanner(lastState, { rerouting: true });
   try {
     const rs = await getRoutes(myPos, dest, { heading, alternates: 0, exclude: navExclusions });
     if (mode !== "nav" || nav !== forNav) return;
     navRoute = rs[0]; nav = new Navigator(navRoute);
     routes = [navRoute]; drawRoutes(routes, 0);
     lastFrom = myPos; checkRoute(navRoute);
+    document.body.classList.remove("offroute");
+    if (myPos) navUpdate(myPos);
   } catch (e) {
     toast(e.message);
   } finally { rerouting = false; }
 }
 
+/* ---- arrivée ---- */
+function showArrival() {
+  const d = dest, wasSim = !!sim;
+  stopSim();
+  routeReq++;
+  nav = null; navRoute = null; lastState = null;
+  keepAwake(false);
+  document.body.classList.remove("offroute");
+  routes = []; drawRoutes([], 0);
+  setMode("arrived");
+  $("arrName").textContent = d ? [d.name, d.sub].filter(Boolean).join(", ") : "";
+  const trip = navStart ? `<div><b>${fmtDur((Date.now() - navStart.t) / 1000)}</b><span>de trajet</span></div><div><b>${fmtDist(navStart.len)}</b><span>parcourus</span></div>` : "";
+  $("arrInfo").innerHTML = `<div><b>${fmtClock(Date.now())}</b><span>arrivée</span></div>${wasSim ? "" : trip}`;
+  const m = d && favs.match(d);
+  $("arrStar").hidden = !!m;
+  map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, zoom: 16.5, center: d ? [d.lon, d.lat] : undefined, duration: 900 });
+  clearTimeout(arrivalTimer);
+  arrivalTimer = setTimeout(() => { if (mode === "arrived") clearRoute(); }, 120000);
+}
+$("arrDone").onclick = () => { clearTimeout(arrivalTimer); clearRoute(); };
+$("arrStar").onclick = () => { if (dest) openSaveDialog(dest); };
+favs.onChange(() => { if (mode === "arrived" && dest) $("arrStar").hidden = !!favs.match(dest); });
+
 /* ---- simulation (pour tester sans rouler) ---- */
 function startSim() {
   sim = { d: 0, mult: 4 };
   $("btnSimSpeed").hidden = false; $("btnSimSpeed").textContent = "×4";
+  document.body.classList.add("simulating");
   sim.t = setInterval(() => {
     const r = nav?.r; if (!r) return stopSim();
     const ms = r.maneuvers;
@@ -537,13 +870,14 @@ function startSim() {
     const a = pointAlong(r.coords, r.cum, sim.d);
     const b = pointAlong(r.coords, r.cum, sim.d + 15);
     handlePos({ lon: a.p[0], lat: a.p[1], acc: 5, speed, heading: bearing(a.p, b.p) });
-    if (sim.d >= r.length) stopSim();
+    if (sim && sim.d >= r.length) stopSim();
   }, 1000);
 }
 function stopSim() {
   if (sim) clearInterval(sim.t);
   sim = null;
   $("btnSimSpeed").hidden = true;
+  document.body.classList.remove("simulating");
 }
 $("btnSimSpeed").onclick = () => {
   if (!sim) return;
@@ -575,6 +909,13 @@ if ("serviceWorker" in navigator) {
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update(); });
   }).catch(() => {});
 }
+
+// bouton retour Android / geste : ferme d'abord la recherche ou le menu
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (search.isOpen) search.close();
+  else if (!menu.hidden) { if (curPage === "main") closeMenu(); else showPage("main"); }
+});
 
 // accès console pour les tests
 window.__gps = { map, restr, get state() { return { mode, myPos, routes, nav }; }, setDestination, handlePos };

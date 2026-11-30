@@ -1,8 +1,28 @@
 // Itinéraire camion TomTom (données PL propriétaires + trafic temps réel).
 // Converti au même format que les itinéraires Valhalla pour que le guidage fonctionne à l'identique.
 import { tomtomKey } from "./config.js";
-import { cumulative, fetchJson } from "./util.js";
+import { cumulative, fetchJson, spokenDist, fixFr } from "./util.js";
 import { vehicle } from "./vehicle.js";
+
+/**
+ * État de la clé TomTom, par service (itinéraire / trafic) : quand le quota est épuisé (403/429) ou la clé refusée,
+ * on arrête d'appeler ce service pendant un moment au lieu d'échouer (et d'attendre) à chaque requête.
+ * Changer de clé lève le blocage.
+ */
+class Gate {
+  constructor() { this.until = 0; this.reason = ""; this.key = ""; }
+  blocked() { return this.key === tomtomKey() && Date.now() < this.until; }
+  /** e : erreur de fetchJson. Renvoie true si elle signifie « quota épuisé / clé refusée ». */
+  note(e) {
+    if (!e || (e.status !== 403 && e.status !== 429)) return false;
+    this.key = tomtomKey();
+    this.until = Date.now() + (e.status === 429 ? 60e3 : 20 * 60e3);
+    this.reason = e.status === 429 || /over|limit|quota|rate|exceed/i.test(e.message || "") ? "quota TomTom épuisé" : "clé TomTom refusée";
+    return true;
+  }
+  reset() { this.until = 0; this.reason = ""; }
+}
+export const ttRouting = new Gate(), ttTraffic = new Gate();
 
 // manœuvres TomTom -> types Valhalla (utilisés pour les icônes et l'arrivée)
 const TYPE = {
@@ -16,12 +36,15 @@ const TYPE = {
 const SHORT = {
   TURN_LEFT: "Tournez à gauche.", TURN_RIGHT: "Tournez à droite.", BEAR_LEFT: "Serrez à gauche.", BEAR_RIGHT: "Serrez à droite.",
   KEEP_LEFT: "Gardez la gauche.", KEEP_RIGHT: "Gardez la droite.", SHARP_LEFT: "Tournez franchement à gauche.", SHARP_RIGHT: "Tournez franchement à droite.",
-  MAKE_UTURN: "Faites demi-tour.", TAKE_EXIT: "Prenez la sortie.", MOTORWAY_EXIT_LEFT: "Prenez la sortie à gauche.", MOTORWAY_EXIT_RIGHT: "Prenez la sortie.",
+  MAKE_UTURN: "Faites demi-tour.", TRY_MAKE_UTURN: "Faites demi-tour dès que possible.",
+  TAKE_EXIT: "Prenez la sortie.", MOTORWAY_EXIT_LEFT: "Prenez la sortie à gauche.", MOTORWAY_EXIT_RIGHT: "Prenez la sortie.",
   ROUNDABOUT_CROSS: "Au rond-point, continuez tout droit.", ROUNDABOUT_RIGHT: "Au rond-point, tournez à droite.", ROUNDABOUT_LEFT: "Au rond-point, tournez à gauche.",
-  ROUNDABOUT_BACK: "Au rond-point, faites demi-tour.", STRAIGHT: "Continuez tout droit.",
+  ROUNDABOUT_BACK: "Au rond-point, faites demi-tour.", STRAIGHT: "Continuez tout droit.", TAKE_FERRY: "Prenez le ferry.",
+  SWITCH_PARALLEL_ROAD: "Prenez la voie parallèle.", SWITCH_MAIN_ROAD: "Prenez la voie principale.",
 };
+const ORD = ["", "première", "deuxième", "troisième", "quatrième", "cinquième", "sixième", "septième", "huitième", "neuvième", "dixième"];
 
-function params(from, heading) {
+function params(heading) {
   const v = vehicle;
   const p = new URLSearchParams({
     key: tomtomKey(), travelMode: "truck", vehicleCommercial: "true",
@@ -36,50 +59,93 @@ function params(from, heading) {
   if (v.avoidTolls) p.append("avoid", "tollRoads");
   if (v.avoidHighways) p.append("avoid", "motorways");
   if (v.avoidFerry) p.append("avoid", "ferries");
-  if (heading != null) p.set("vehicleHeading", String(Math.round(heading) % 360));
+  if (heading != null) p.set("vehicleHeading", String((Math.round(heading) % 360 + 360) % 360));
   return p;
 }
 
+export const MAX_AVOID_AREAS = 10; // limite TomTom
+
 /** Calcule jusqu'à 3 itinéraires camion. exclude = anneaux de polygones (rues interdites à éviter). */
 export async function tomtomRoutes(from, to, { heading = null, alternates = 2, exclude = null } = {}) {
-  const p = params(from, heading);
+  if (ttRouting.blocked()) { const e = new Error("TomTom : " + ttRouting.reason); e.status = 429; throw e; }
+  const p = params(heading);
   if (alternates) p.set("maxAlternatives", String(alternates));
   const url = `https://api.tomtom.com/routing/1/calculateRoute/${from.lat},${from.lon}:${to.lat},${to.lon}/json?${p}`;
   let opts = {};
   if (exclude && exclude.length) {
-    // TomTom : zones à éviter = rectangles (10 max)
-    const rectangles = exclude.slice(0, 10).map((ring) => {
+    // TomTom : zones à éviter = rectangles (10 max) ; les premiers anneaux sont les plus importants (voir verify.js)
+    const rectangles = exclude.slice(0, MAX_AVOID_AREAS).map((ring) => {
       const lons = ring.map((q) => q[0]), lats = ring.map((q) => q[1]);
       return { southWestCorner: { latitude: Math.min(...lats), longitude: Math.min(...lons) }, northEastCorner: { latitude: Math.max(...lats), longitude: Math.max(...lons) } };
     });
     opts = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ avoidAreas: { rectangles } }) };
   }
   let data;
-  try { data = await fetchJson(url, opts, 25000); }
+  try { data = await fetchJson(url, opts, 20000); }
   catch (e) {
-    const msg = (e.data && (e.data.detailedError?.message || e.data.error?.description)) || e.message;
-    const err = new Error(e.status === 400 && /no route|NO_ROUTE_FOUND|cannot find/i.test(msg) ? "Aucun itinéraire autorisé pour ce véhicule n'a été trouvé." : "TomTom : " + msg);
-    err.status = e.status; err.noRoute = e.status === 400 && /no route|NO_ROUTE/i.test(msg);
+    const msg = (e.data && (e.data.detailedError?.message || e.data.error?.description || e.data.errorText)) || e.message;
+    if (e.message) e.message = msg;
+    const quota = ttRouting.note(e);
+    const noRoute = e.status === 400 && /no route|NO_ROUTE|cannot find|unable to find/i.test(msg);
+    const err = new Error(noRoute ? "Aucun itinéraire autorisé pour ce véhicule n'a été trouvé."
+      : quota ? "TomTom : " + ttRouting.reason
+      : e.name === "AbortError" ? "TomTom ne répond pas" : "TomTom : " + msg);
+    err.status = e.status; err.noRoute = noRoute; err.cause = e;
     throw err;
   }
-  return (data.routes || []).map(parseRoute);
+  if (!data || !data.routes || !data.routes.length) { const e = new Error("TomTom : réponse vide"); throw e; }
+  return data.routes.map(parseRoute);
 }
 
-function parseRoute(r) {
+/** Texte court prononcé au moment de la manœuvre */
+function succinct(x) {
+  const n = x.roundaboutExitNumber;
+  if (/^ROUNDABOUT/.test(x.maneuver) && n > 0) return x.maneuver === "ROUNDABOUT_BACK" ? "Au rond-point, faites demi-tour." : `Au rond-point, prenez la ${ORD[n] || n + "e"} sortie.`;
+  if ((x.maneuver === "TAKE_EXIT" || x.maneuver === "MOTORWAY_EXIT_RIGHT") && x.exitNumber) return `Prenez la sortie ${x.exitNumber}.`;
+  if (/^(KEEP|BEAR)_/.test(x.maneuver) && x.signpostText) return `${SHORT[x.maneuver].replace(/\.$/, "")}, direction ${x.signpostText}.`;
+  return SHORT[x.maneuver] || x.message;
+}
+
+// manœuvres qui ne demandent rien au conducteur (on suit la route) : annoncées une seule fois, au passage
+const passiveIns = (x) => x.maneuver === "DEPART" || x.instructionType === "DIRECTION_INFO" || x.instructionType === "ROAD_CHANGE";
+
+/** Retire les confirmations redondantes : « Prenez l'autoroute A46 » suivi 100 m plus loin de « Suivez A46 vers Strasbourg » */
+export function pruneInstructions(ins) {
+  const out = [];
+  for (let i = 0; i < ins.length; i++) {
+    const x = ins[i], next = ins[i + 1], prev = out[out.length - 1];
+    if (i > 0 && passiveIns(x) && x.maneuver !== "DEPART") {
+      if (next && passiveIns(next) && next.routeOffsetInMeters - x.routeOffsetInMeters < 300) continue; // le suivant dit mieux la même chose
+      if (prev && !passiveIns(prev) && x.routeOffsetInMeters - prev.routeOffsetInMeters < 150) continue; // déjà couvert par la manœuvre précédente
+    }
+    out.push(x);
+  }
+  return out;
+}
+
+export function parseRoute(r) {
   const coords = r.legs.flatMap((l, i) => (i ? l.points.slice(1) : l.points)).map((p) => [p.longitude, p.latitude]);
   const cum = cumulative(coords);
-  const ins = r.guidance?.instructions || [];
+  const ins = pruneInstructions(r.guidance?.instructions || []);
   const maneuvers = ins.map((x, i) => {
     const next = ins[i + 1];
     const arrival = /^ARRIVE|^WAYPOINT/.test(x.maneuver);
+    const gap = next ? next.routeOffsetInMeters - x.routeOffsetInMeters : 0;
+    const msg = fixFr(x.message);
+    // message combiné (« … puis tournez à gauche ») seulement si la manœuvre suivante est vraiment proche
+    const combined = x.combinedMessage && !arrival && gap <= 300 ? fixFr(x.combinedMessage) : null;
+    const side = x.maneuver === "ARRIVE_LEFT" ? ", sur votre gauche" : x.maneuver === "ARRIVE_RIGHT" ? ", sur votre droite" : "";
     return {
       type: TYPE[x.maneuver] ?? 8,
       idx: Math.min(x.pointIndex, coords.length - 1),
-      instruction: x.message,
-      verbal_pre_transition_instruction: x.combinedMessage && !arrival ? x.combinedMessage : x.message,
-      verbal_transition_alert_instruction: arrival ? "Vous arriverez à destination." : x.message,
-      verbal_succinct_transition_instruction: SHORT[x.maneuver] || x.message,
-      length: next ? (next.routeOffsetInMeters - x.routeOffsetInMeters) / 1000 : 0,
+      instruction: msg,
+      passive: passiveIns(x),
+      verbal_pre_transition_instruction: combined || msg,
+      verbal_transition_alert_instruction: arrival ? `Vous arriverez à destination${side}.` : msg,
+      verbal_succinct_transition_instruction: arrival ? msg : succinct(x),
+      verbal_post_transition_instruction: !arrival && gap > 3000 ? `Continuez sur ${spokenDist(gap)}.` : undefined,
+      exit: x.roundaboutExitNumber || undefined,
+      length: gap / 1000,
       time: next ? next.travelTimeInSeconds - x.travelTimeInSeconds : 0,
     };
   });

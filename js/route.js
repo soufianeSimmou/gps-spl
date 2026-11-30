@@ -5,27 +5,80 @@ import { tomtomKey } from "./config.js";
 
 const VALHALLA = "https://valhalla1.openstreetmap.de/route";
 
+const offline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+// erreur réseau du navigateur (Chrome « Failed to fetch », Safari « Load failed », Firefox « NetworkError »)
+const isNetErr = (e) => !!e && (e.name === "TypeError" || /failed to fetch|load failed|networkerror/i.test(e.message || ""));
+export const NO_NETWORK = "Pas de connexion réseau : itinéraire impossible à calculer pour l'instant.";
+
 /**
  * Calcule un itinéraire poids lourd.
  * from/to : {lon, lat}; heading : cap actuel (pour éviter un demi-tour au recalcul);
  * exclude : polygones à éviter (rues interdites détectées par la double vérification)
- */
-/**
  * Moteur principal : TomTom (données PL plus complètes + trafic temps réel).
- * Secours automatique : Valhalla / OpenStreetMap si TomTom est indisponible (quota, réseau).
+ * Secours automatique : Valhalla / OpenStreetMap si TomTom est indisponible (quota, réseau, panne).
  */
 export async function getRoutes(from, to, opts = {}) {
+  if (offline()) throw new Error(NO_NETWORK); // tunnel, zone blanche : on n'attend pas 50 s pour rien
   if (vehicle.engine !== "osm" && tomtomKey()) {
-    try { return await tomtomRoutes(from, to, opts); }
+    let rs;
+    try { rs = await tomtomRoutes(from, to, opts); }
     catch (e) {
       if (e.noRoute) throw e;
+      if (offline()) throw new Error(NO_NETWORK);
       console.warn("TomTom indisponible, secours OpenStreetMap :", e.message);
-      const rs = await valhallaRoutes(from, to, opts);
-      rs.forEach((r) => (r.fallback = true));
-      return rs;
+      try {
+        const vs = await valhallaRoutes(from, to, opts);
+        vs.forEach((r) => { r.fallback = true; r.fallbackWhy = e.message; });
+        return vs;
+      } catch (e2) {
+        if (e2.netErr && isNetErr(e.cause || e)) throw new Error(NO_NETWORK); // les deux injoignables : réseau
+        throw e2;
+      }
     }
+    // Zones à éviter (rues interdites trouvées par la vérification) : TomTom les traite comme une simple préférence
+    // et passe quand même dedans quand il ne trouve pas mieux (mesuré : 5 cas sur 6 en ville). Valhalla, lui,
+    // les respecte strictement : s'il trouve un trajet qui les évite, on le prend.
+    const ex = opts.exclude;
+    if (ex && ex.length && rs.length && crossesAreas(rs[0].coords, ex)) {
+      try {
+        const [v] = await valhallaRoutes(from, to, { ...opts, alternates: 0 });
+        if (v && !crossesAreas(v.coords, ex)) {
+          v.fallback = true; v.fallbackWhy = "TomTom ne contourne pas une rue interdite";
+          return [v];
+        }
+      } catch (e) { console.warn("secours OpenStreetMap impossible :", e.message); }
+      rs[0].exclusionsIgnored = true; // aucun moteur ne sait l'éviter : la vérification la signalera
+    }
+    return rs;
   }
   return valhallaRoutes(from, to, opts);
+}
+
+/** Le tracé traverse-t-il une des zones à éviter ? (rectangle englobant de chaque anneau, comme envoyé à TomTom) */
+export function crossesAreas(coords, rings) {
+  const boxes = rings.map((ring) => {
+    let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (const [x, y] of ring) { a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x); d = Math.max(d, y); }
+    return [a, b, c, d];
+  });
+  for (let i = 0; i < coords.length - 1; i++) {
+    const [x0, y0] = coords[i], [x1, y1] = coords[i + 1];
+    const sx = Math.min(x0, x1), sy = Math.min(y0, y1), ex = Math.max(x0, x1), ey = Math.max(y0, y1);
+    for (const [a, b, c, d] of boxes) {
+      if (ex < a || sx > c || ey < b || sy > d) continue;
+      // découpage de Liang-Barsky : le segment entre-t-il dans le rectangle ?
+      let t0 = 0, t1 = 1, ok = true;
+      const dx = x1 - x0, dy = y1 - y0;
+      for (const [p, q] of [[-dx, x0 - a], [dx, c - x0], [-dy, y0 - b], [dy, d - y0]]) {
+        if (p === 0) { if (q < 0) { ok = false; break; } continue; }
+        const t = q / p;
+        if (p < 0) { if (t > t1) { ok = false; break; } if (t > t0) t0 = t; }
+        else { if (t < t0) { ok = false; break; } if (t < t1) t1 = t; }
+      }
+      if (ok) return true;
+    }
+  }
+  return false;
 }
 
 async function valhallaRoutes(from, to, { heading = null, alternates = 2, exclude = null } = {}) {
@@ -47,7 +100,7 @@ async function valhallaRoutes(from, to, { heading = null, alternates = 2, exclud
     alternates,
     ...(exclude && exclude.length ? { exclude_polygons: exclude } : {}),
   });
-  const call = (strictDest) => fetchJson(VALHALLA, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body(strictDest)) }, 30000);
+  const call = (strictDest) => fetchJson(VALHALLA, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body(strictDest)) }, heading != null ? 20000 : 30000);
   let data, destRestricted = false;
   try {
     try { data = await call(true); }
@@ -63,10 +116,16 @@ async function valhallaRoutes(from, to, { heading = null, alternates = 2, exclud
     if (code === 170) throw new Error("Destination inaccessible : elle n'est desservie que par des routes interdites à ce véhicule.");
     if (code === 171) throw new Error("Point de départ ou d'arrivée trop loin d'une route praticable.");
     if (e.status === 429) throw new Error("Serveur d'itinéraire saturé, réessaie dans quelques secondes.");
-    if (e.name === "AbortError") throw new Error("Le serveur d'itinéraire ne répond pas.");
+    if (e.name === "AbortError") throw new Error("Le serveur d'itinéraire ne répond pas, réessaie dans un instant.");
+    if (isNetErr(e)) {
+      const err = new Error(offline() ? NO_NETWORK : "Réseau trop faible : serveur d'itinéraire injoignable, réessaie dans un instant.");
+      err.netErr = true; throw err;
+    }
+    if (e.status >= 500) throw new Error("Serveur d'itinéraire momentanément en panne, réessaie dans quelques secondes.");
     throw new Error("Impossible de calculer l'itinéraire (" + e.message + ").");
   }
   if (data.warnings && data.warnings.length) console.warn("Valhalla :", data.warnings);
+  if (!data || !data.trip) throw new Error("Impossible de calculer l'itinéraire (réponse vide).");
   const trips = [data.trip, ...(data.alternates || []).map((a) => a.trip)];
   return trips.map((t) => ({ ...parseTrip(t), destRestricted, engine: "osm" }));
 }
