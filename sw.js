@@ -1,6 +1,6 @@
 // Cache de l'application (pas des cartes ni des itinéraires, qui viennent toujours d'internet).
 // Augmente VERSION à chaque mise à jour du code.
-const VERSION = "gpsspl-v3";
+const VERSION = "gpsspl-v4";
 const FILES = ["./", "./index.html", "./style.css", "./manifest.webmanifest",
   "./js/main.js", "./js/util.js", "./js/vehicle.js", "./js/route.js", "./js/nav.js", "./js/search.js", "./js/restrictions.js", "./js/mapstyle.js", "./js/verify.js",
   "./fonts/Nunito-600.woff2", "./fonts/Nunito-700.woff2", "./fonts/Nunito-800.woff2", "./fonts/Nunito-900.woff2",

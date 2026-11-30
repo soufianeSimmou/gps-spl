@@ -170,3 +170,9 @@ button:disabled{opacity:.45}
 :root[data-theme="night"] .check.warn{background:#3d3112;color:#ffd98a}
 :root[data-theme="night"] .check.bad{background:#471c1c;color:#ffb4b0}
 .spin.sm{width:18px;height:18px;border-width:3px;flex:0 0 18px}
+
+/* ---------- écran localisation ---------- */
+.locgate{text-align:center}
+.locico{width:72px;height:72px;border-radius:50%;background:var(--sky);color:#fff;display:grid;place-items:center;margin:6px auto 12px}
+.locico svg{width:36px;height:36px;stroke-width:2.4}
+.lochelp{background:var(--panel2);border-radius:16px;padding:12px 14px;text-align:left;font-size:14px}

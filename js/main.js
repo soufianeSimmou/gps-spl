@@ -112,16 +112,53 @@ initVehiclePanel(() => {
 const search = initSearch(() => myPos || { lon: map.getCenter().lng, lat: map.getCenter().lat }, (place) => setDestination(place));
 
 /* ================= GPS ================= */
-let gpsErrShown = false;
+/* La localisation est obligatoire : tant qu'elle n'est pas active, un écran bloque l'app. */
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+const toPos = (p) => ({ lon: p.coords.longitude, lat: p.coords.latitude, acc: p.coords.accuracy, speed: p.coords.speed, heading: p.coords.heading });
+let gpsWatch = null;
+
 function startGps() {
-  if (!navigator.geolocation) { toast("GPS non disponible sur cet appareil"); return; }
-  navigator.geolocation.watchPosition(
-    (p) => { if (!sim) handlePos({ lon: p.coords.longitude, lat: p.coords.latitude, acc: p.coords.accuracy, speed: p.coords.speed, heading: p.coords.heading }); },
+  if (gpsWatch != null || !navigator.geolocation) return;
+  gpsWatch = navigator.geolocation.watchPosition(
+    (p) => { $("locGate").hidden = true; if (!sim) handlePos(toPos(p)); },
     (err) => {
-      if (gpsErrShown) return; gpsErrShown = true;
-      toast(err.code === 1 ? "Autorise la localisation (Réglages > Safari > Position)" : "Signal GPS introuvable", 4500);
+      if (err.code === 1) { navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null; showLocGate(1); }
+      else if (!myPos) toast("Recherche du signal GPS…", 3000);
     },
     { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
+}
+
+function showLocGate(errCode) {
+  const help = $("locHelp");
+  if (!navigator.geolocation) { help.textContent = "Ce navigateur ne permet pas la localisation."; help.hidden = false; }
+  else if (errCode === 1) {
+    help.innerHTML = isIOS
+      ? "La localisation est refusée. Sur iPhone : <b>Réglages → Confidentialité et sécurité → Service de localisation</b> → activé, puis <b>Safari</b> (ou GPS SPL) → « Lorsque l'app est active » et <b>Position exacte</b> activée. Reviens ensuite ici et appuie sur Réessayer."
+      : "La localisation est refusée. Clique sur l'icône à gauche de l'adresse du site → <b>Position</b> → <b>Autoriser</b>, puis appuie sur Réessayer.";
+    help.hidden = false;
+  } else if (errCode) { help.textContent = "Position introuvable pour l'instant. Vérifie que la localisation du téléphone est activée, puis réessaie."; help.hidden = false; }
+  else help.hidden = true;
+  $("locBtn").textContent = errCode ? "Réessayer" : "Activer la localisation";
+  $("locBtn").disabled = false;
+  $("locGate").hidden = false;
+}
+$("locBtn").onclick = () => {
+  if (!navigator.geolocation) return;
+  $("locBtn").disabled = true; $("locBtn").textContent = "Recherche de ta position…";
+  // appelé depuis un appui : c'est ce qui déclenche la demande d'autorisation sur iPhone
+  navigator.geolocation.getCurrentPosition(
+    (p) => { $("locGate").hidden = true; handlePos(toPos(p)); startGps(); },
+    (err) => showLocGate(err.code || 2),
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+};
+
+async function initLocation() {
+  try {
+    const st = await navigator.permissions?.query({ name: "geolocation" });
+    if (st && st.state === "granted") { startGps(); return; }
+    if (st) st.onchange = () => { if (st.state === "granted") { $("locGate").hidden = true; startGps(); } };
+  } catch {}
+  showLocGate(0);
 }
 
 let firstFix = true;
@@ -134,12 +171,12 @@ function handlePos(p) {
 
   if (mode === "nav" && nav) return navUpdate(p);
   placeMe([p.lon, p.lat], heading);
-  if (firstFix) { firstFix = false; if (mode === "browse") map.jumpTo({ center: [p.lon, p.lat], zoom: 14 }); }
+  if (firstFix) { firstFix = false; if (mode === "browse") map.jumpTo({ center: [p.lon, p.lat], zoom: 15 }); }
 }
 
 $("fabLocate").onclick = () => {
   if (mode === "nav") { follow = true; $("recenter").hidden = true; return; }
-  if (!myPos) { toast("Position GPS pas encore trouvée"); startGps(); return; }
+  if (!myPos) { showLocGate(0); return; }
   map.easeTo({ center: [myPos.lon, myPos.lat], zoom: Math.max(map.getZoom(), 15), bearing: 0, pitch: 0 });
 };
 
@@ -453,13 +490,13 @@ $("btnSimSpeed").onclick = () => {
 
 /* ================= démarrage ================= */
 setMode("browse");
-if (localStorage.getItem("gpsspl-disclaimer") === "1") startGps();
+if (localStorage.getItem("gpsspl-disclaimer") === "1") initLocation();
 else {
   $("disclaimer").hidden = false;
   $("discOk").onclick = () => {
     localStorage.setItem("gpsspl-disclaimer", "1");
     $("disclaimer").hidden = true;
-    startGps();
+    initLocation();
   };
 }
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
