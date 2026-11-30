@@ -137,6 +137,7 @@ function refreshChip() {
   $("vehChip").innerHTML = chipText();
 }
 refreshChip();
+$("appVersion").textContent = "GPS SPL – version 9";
 initVehiclePanel((keyChanged) => {
   refreshChip(); restr.render();
   if (keyChanged) traffic.keyChanged();
@@ -540,7 +541,19 @@ else {
     initLocation();
   };
 }
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  // nouvelle version publiée -> rechargement automatique (jamais pendant une navigation)
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || reloading || mode === "nav") return;
+    reloading = true; location.reload();
+  });
+  navigator.serviceWorker.register("./sw.js").then((reg) => {
+    reg.update();
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update(); });
+  }).catch(() => {});
+}
 
 // accès console pour les tests
 window.__gps = { map, restr, get state() { return { mode, myPos, routes, nav }; }, setDestination, handlePos };

@@ -20,9 +20,9 @@ export class TrafficLayer {
     setInterval(() => this.refresh(), 120000); // le trafic change : rafraîchir toutes les 2 min
   }
   tiles() {
-    // tuiles vectorielles « relative-delay » : seules les routes ralenties sont présentes ;
+    // tuiles vectorielles « relative » : toutes les routes suivies par TomTom ;
     // traffic_level = vitesse actuelle / vitesse normale (0 à 1)
-    return [`https://api.tomtom.com/traffic/map/4/tile/flow/relative-delay/{z}/{x}/{y}.pbf?key=${tomtomKey()}&t=${Math.floor(Date.now() / 120000)}`];
+    return [`https://api.tomtom.com/traffic/map/4/tile/flow/relative/{z}/{x}/{y}.pbf?key=${tomtomKey()}&t=${Math.floor(Date.now() / 120000)}`];
   }
   addLayers(beforeId) {
     const map = this.map;
@@ -30,13 +30,15 @@ export class TrafficLayer {
     map.addSource("traffic-flow", { type: "vector", tiles: this.tiles(), minzoom: 6, maxzoom: 18 });
     const lvl = ["coalesce", ["get", "traffic_level"], 1];
     map.addLayer({ id: "traffic-flow", type: "line", source: "traffic-flow", "source-layer": "Traffic flow", minzoom: 7,
-      filter: ["any", ["==", ["get", "road_closure"], true], ["<", lvl, 0.75]],
+      // ralenti partout ; fluide (vert) seulement sur les grands axes pour ne pas surcharger la carte
+      filter: ["any", ["==", ["get", "road_closure"], true], ["<", lvl, 0.75],
+        ["match", ["get", "road_type"], ["Motorway", "International road", "Major road"], true, false]],
       layout: { visibility: this.on ? "visible" : "none", "line-cap": "round", "line-join": "round" },
       paint: {
         "line-color": ["case", ["==", ["get", "road_closure"], true], "#8b0016",
-          ["<", lvl, 0.15], "#a50013", ["<", lvl, 0.35], "#ff3b30", ["<", lvl, 0.6], "#ff9500", "#ffcc00"],
+          ["<", lvl, 0.15], "#a50013", ["<", lvl, 0.35], "#ff3b30", ["<", lvl, 0.6], "#ff9500", ["<", lvl, 0.75], "#ffcc00", "#22c55e"],
         "line-width": ["interpolate", ["linear"], ["zoom"], 7, 1.5, 12, 3, 16, 6, 18, 9],
-        "line-opacity": 0.9,
+        "line-opacity": ["case", [">=", lvl, 0.75], 0.55, 0.9],
       } }, beforeId);
     map.addSource("incidents", { type: "geojson", data: this.data });
     map.addLayer({ id: "incident-line", type: "line", source: "incidents", filter: ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "cat"], 8]],
@@ -57,7 +59,8 @@ export class TrafficLayer {
     localStorage.setItem("gpsspl-traffic", this.on ? "1" : "0");
     this.btn.classList.toggle("on", this.on);
     for (const id of ["traffic-flow", "incident-line", "incident-pt"]) if (this.map.getLayer(id)) this.map.setLayoutProperty(id, "visibility", this.on ? "visible" : "none");
-    if (this.on) this.loadIncidents(true);
+    if (this.on) { this.loadIncidents(true); toast("Trafic activé : vert = fluide, orange/rouge = ralenti", 3500); }
+    else toast("Trafic désactivé", 2000);
   }
   /** À appeler quand la clé change */
   keyChanged() {
