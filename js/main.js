@@ -137,7 +137,28 @@ function refreshChip() {
   $("vehChip").innerHTML = chipText();
 }
 refreshChip();
-$("appVersion").textContent = "GPS SPL – version 9";
+const APP_VERSION = 10;
+$("appVersion").textContent = "GPS SPL – version " + APP_VERSION;
+
+/* ---- diagnostic (visible dans « Mon véhicule ») : aide à comprendre un souci sur le téléphone ---- */
+const diag = { errors: [], trafficTiles: 0, trafficErrors: 0 };
+window.addEventListener("error", (e) => diag.errors.push((e.message || "erreur") + (e.filename ? " @" + e.filename.split("/").pop() + ":" + e.lineno : "")));
+window.addEventListener("unhandledrejection", (e) => diag.errors.push("promesse : " + (e.reason?.message || e.reason)));
+map.on("sourcedata", (e) => { if (e.sourceId === "traffic-flow" && e.tile) diag.trafficTiles++; });
+map.on("error", (e) => { if (e.sourceId === "traffic-flow" || /tomtom/.test(e.error?.url || e.error?.message || "")) diag.trafficErrors++; else diag.errors.push("carte : " + (e.error?.message || "?")); });
+function renderDiag() {
+  const standalone = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+  const rows = [
+    ["Mode", standalone ? "app écran d'accueil" : "navigateur"],
+    ["Trafic", (traffic.on ? "activé" : "désactivé") + ` · ${diag.trafficTiles} tuiles reçues · ${diag.trafficErrors} erreurs`],
+    ["Couche trafic", map.getLayer("traffic-flow") ? "présente" : "absente"],
+    ["Routes trafic visibles", map.getLayer("traffic-flow") ? map.queryRenderedFeatures({ layers: ["traffic-flow"] }).length : 0],
+    ["Position", myPos ? `ok (±${Math.round(myPos.acc || 0)} m)` : "aucune"],
+    ["Dernière erreur", diag.errors.at(-1) || "aucune"],
+  ];
+  $("diag").innerHTML = rows.map(([k, v]) => `<div><b>${esc(k)}</b><span>${esc(v)}</span></div>`).join("");
+}
+$("vehChip").addEventListener("click", () => setTimeout(renderDiag, 50));
 initVehiclePanel((keyChanged) => {
   refreshChip(); restr.render();
   if (keyChanged) traffic.keyChanged();
