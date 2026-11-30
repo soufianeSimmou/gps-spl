@@ -3,7 +3,7 @@
 const VERSION = "gpsspl-v1";
 const FILES = ["./", "./index.html", "./style.css", "./manifest.webmanifest",
   "./js/main.js", "./js/util.js", "./js/vehicle.js", "./js/route.js", "./js/nav.js", "./js/search.js", "./js/restrictions.js",
-  "./fonts/Barlow-500.woff2", "./fonts/Barlow-600.woff2", "./fonts/Barlow-700.woff2", "./fonts/BarlowCondensed-600.woff2", "./fonts/BarlowCondensed-700.woff2", "./fonts/BarlowCondensed-800.woff2",
+  "./fonts/Nunito-600.woff2", "./fonts/Nunito-700.woff2", "./fonts/Nunito-800.woff2", "./fonts/Nunito-900.woff2",
   "./icons/icon-180.png", "./icons/icon-192.png", "./icons/icon-512.png"];
 
 self.addEventListener("install", (e) => {

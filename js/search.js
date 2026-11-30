@@ -95,9 +95,10 @@ export function initSearch(getNear, onPick) {
   });
   clear.onclick = () => { q.value = ""; clear.hidden = true; q.focus(); showRecent(); };
 
+  function cancel() { seq++; clearTimeout(timer); box.hidden = true; }
   function pick(r) {
-    box.hidden = true; q.blur(); q.value = r.name; clear.hidden = false;
+    cancel(); q.blur(); q.value = r.name; clear.hidden = false;
     recent.add(r); onPick(r);
   }
-  return { setText(t) { q.value = t || ""; clear.hidden = !t; } };
+  return { setText(t) { cancel(); q.value = t || ""; clear.hidden = !t; } };
 }

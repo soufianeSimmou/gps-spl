@@ -19,6 +19,7 @@ let startIsGuess = false;
 const STYLES = { day: "https://tiles.openfreemap.org/styles/liberty", night: "https://tiles.openfreemap.org/styles/dark" };
 const autoTheme = () => { const h = new Date().getHours(); return h >= 20 || h < 7 ? "night" : "day"; };
 let theme = localStorage.getItem("gpsspl-theme") || autoTheme();
+document.documentElement.dataset.theme = theme;
 
 const map = new maplibregl.Map({
   container: "map", style: STYLES[theme], center: [2.4, 46.6], zoom: 5.2,
@@ -54,6 +55,7 @@ function drawRoutes(list, selected) {
 $("fabTheme").onclick = () => {
   theme = theme === "day" ? "night" : "day";
   localStorage.setItem("gpsspl-theme", theme);
+  document.documentElement.dataset.theme = theme;
   map.setStyle(STYLES[theme], { diff: false });
 };
 
@@ -165,7 +167,7 @@ async function goHerePopup(ll) {
 /* ================= itinéraire ================= */
 function setDestination(place) {
   dest = place;
-  $("results").hidden = true;
+  search.setText(place.name);
   destMarker.setLngLat([place.lon, place.lat]).addTo(map);
   computeRoutes();
 }
