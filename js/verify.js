@@ -50,7 +50,7 @@ async function fetchRestrictionsAlong(coords) {
   const around = parts.map((p) => `way(around:15,${p.map((x) => `${x[1].toFixed(5)},${x[0].toFixed(5)}`).join(",")})["highway"];`).join("\n");
   const keys = KEYS.split("|").map((k) => `way.r["${k}"];`).join("\n");
   const q = `[out:json][timeout:90];(\n${around}\n)->.r;(\n${keys}\n);out tags geom;`;
-  const d = await overpass(q, 90000);
+  const d = await overpass(q, 25000);
   return (d.elements || []).filter((e) => e.type === "way" && e.geometry && e.geometry.length > 1);
 }
 

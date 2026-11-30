@@ -83,18 +83,35 @@ function query(b) {
 out tags geom;`;
 }
 
-export async function overpass(q, timeoutMs = 30000) {
-  let lastErr;
-  for (const url of SERVERS) {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
-    try {
-      const r = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded" }, signal: ctl.signal });
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      return await r.json();
-    } catch (e) { lastErr = e; } finally { clearTimeout(timer); }
+/** Interroge tous les serveurs Overpass EN MÊME TEMPS : le premier qui répond gagne, les autres sont annulés.
+ *  Délai total borné (les serveurs publics sont souvent saturés). */
+export async function overpass(q, timeoutMs = 25000) {
+  const t0 = Date.now();
+  try { return await overpassOnce(q, timeoutMs); }
+  catch (e) {
+    // refus rapides (serveurs saturés) : une seconde tentative s'il reste du temps
+    const left = timeoutMs - (Date.now() - t0);
+    if (left < 8000) throw e;
+    await new Promise((r) => setTimeout(r, 2000));
+    return overpassOnce(q, left - 2000);
   }
-  throw lastErr;
+}
+
+async function overpassOnce(q, timeoutMs) {
+  const ctls = SERVERS.map(() => new AbortController());
+  const timer = setTimeout(() => ctls.forEach((c) => c.abort()), timeoutMs);
+  try {
+    return await Promise.any(SERVERS.map(async (url, i) => {
+      const r = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded" }, signal: ctls[i].signal });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const d = await r.json();
+      if (d.remark && /runtime error|timed out|out of memory/i.test(d.remark)) throw new Error(d.remark);
+      ctls.forEach((c, j) => j !== i && c.abort());
+      return d;
+    }));
+  } catch (e) {
+    throw new Error("Serveurs de panneaux saturés");
+  } finally { clearTimeout(timer); }
 }
 
 export class RestrictionLayer {

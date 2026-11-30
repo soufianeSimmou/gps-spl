@@ -1,4 +1,4 @@
-import { $, esc, toast, dist, bearing, pointAlong, fmtDist, fmtDur, fmtClock, clamp } from "./util.js";
+import { $, esc, toast, dist, bearing, pointAlong, fmtDist, fmtDur, fmtClock, clamp, smoothLine } from "./util.js";
 import { vehicle, chipText, initVehiclePanel } from "./vehicle.js";
 import { getRoutes, maneuverSvg } from "./route.js";
 import { Navigator, voice } from "./nav.js";
@@ -54,16 +54,36 @@ map.on("style.load", () => {
 });
 map.on("click", "route-alt", (e) => { if (mode === "preview") selectRoute(+e.features[0].properties.i); });
 
+const smoothCache = new WeakMap();
+const smoothOf = (r) => { if (!smoothCache.has(r)) smoothCache.set(r, smoothLine(r.coords)); return smoothCache.get(r); };
+
+/** Point le plus proche sur le tracé arrondi (pour que la flèche reste sur la ligne dessinée en virage) */
+function onSmooth(pt) {
+  const line = navRoute ? smoothOf(navRoute) : null;
+  if (!line) return pt;
+  const k = Math.cos(pt[1] * Math.PI / 180);
+  let best = pt, bd = Infinity;
+  for (let i = 0; i < line.length - 1; i++) {
+    const a = line[i], b = line[i + 1];
+    if (Math.abs(a[1] - pt[1]) > 0.002 || Math.abs(a[0] - pt[0]) > 0.003) continue;
+    const ax = (a[0] - pt[0]) * k, ay = a[1] - pt[1], dx = (b[0] - a[0]) * k, dy = b[1] - a[1], L = dx * dx + dy * dy;
+    const t = L ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0;
+    const d = (ax + t * dx) ** 2 + (ay + t * dy) ** 2;
+    if (d < bd) { bd = d; best = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]; }
+  }
+  return best;
+}
+
 function drawRoutes(list, selected) {
   routeData = {
     type: "FeatureCollection",
-    features: list.map((r, i) => ({ type: "Feature", properties: { i, sel: i === selected ? 1 : 0 }, geometry: { type: "LineString", coordinates: r.coords } }))
+    features: list.map((r, i) => ({ type: "Feature", properties: { i, sel: i === selected ? 1 : 0 }, geometry: { type: "LineString", coordinates: smoothOf(r) } }))
       .sort((a, b) => a.properties.sel - b.properties.sel),
   };
   map.getSource("routes")?.setData(routeData);
   const r = list[selected];
   jamData = { type: "FeatureCollection", features: (r && r.jams ? r.jams : []).filter((j) => j.to > j.from)
-    .map((j) => ({ type: "Feature", properties: { level: j.level }, geometry: { type: "LineString", coordinates: r.coords.slice(j.from, j.to + 1) } })) };
+    .map((j) => ({ type: "Feature", properties: { level: j.level }, geometry: { type: "LineString", coordinates: smoothLine(r.coords.slice(j.from, j.to + 1)) } })) };
   map.getSource("route-jams")?.setData(jamData);
 }
 
@@ -257,7 +277,8 @@ function checkRoute(r) {
   if (!r || checks.has(r)) return;
   const from = lastFrom, to = dest;
   checks.set(r, { status: "pending" });
-  verifyAndFix(r, async (ex) => (await getRoutes(from, to, { alternates: 0, exclude: ex }))[0])
+  const deadline = new Promise((_, rej) => setTimeout(() => rej(new Error("délai dépassé")), 60000));
+  Promise.race([verifyAndFix(r, async (ex) => (await getRoutes(from, to, { alternates: 0, exclude: ex }))[0]), deadline])
     .then(async (res) => {
       if (dest !== to) return;
       const st = { status: res.avoided.length ? "fixed" : res.remaining.length ? "warn" : "ok", avoided: res.avoided, remaining: res.remaining, exclusions: res.exclusions };
@@ -285,7 +306,7 @@ function checkText(r) {
   const c = checks.get(r);
   const lst = (a) => a.slice(0, 3).map((x) => `${x.name} (${x.reason})`).join(", ") + (a.length > 3 ? `… (+${a.length - 3})` : "");
   if (!c || c.status === "pending") return { cls: "pending", html: `<div class="spin sm"></div>Vérification des panneaux PL sur le trajet…` };
-  if (c.status === "error") return { cls: "warn", html: "Vérification des panneaux indisponible (serveur saturé). Reste attentif à la signalisation." };
+  if (c.status === "error") return { cls: "warn", html: `<span>Vérification des panneaux indisponible (serveur saturé). Reste attentif à la signalisation.</span><button class="retry" data-retry>Réessayer</button>` };
   const parts = [];
   let cls = "ok";
   if (c.avoided.length) parts.push(`Trajet corrigé : évite ${esc(lst(c.avoided))}.`);
@@ -342,6 +363,10 @@ function renderPreview(error) {
 }
 $("pvRoutes").addEventListener("click", (e) => { const c = e.target.closest("[data-i]"); if (c) selectRoute(+c.dataset.i); });
 $("pvClose").onclick = clearRoute;
+$("pvCheck").addEventListener("click", (e) => {
+  if (!e.target.closest("[data-retry]") || !routes[sel]) return;
+  checks.delete(routes[sel]); renderPreview();
+});
 
 function clearRoute() {
   routes = []; dest = null; drawRoutes([], 0); destMarker.remove(); search.setText("");
@@ -419,7 +444,7 @@ function navUpdate(p) {
   const st = nav.update(p);
   lastState = st;
   const onRoute = st.offDist < 30;
-  const pos = onRoute ? st.snapped : [p.lon, p.lat];
+  const pos = onRoute ? onSmooth(st.snapped) : [p.lon, p.lat];
   const hd = onRoute ? st.heading : heading ?? st.heading;
   placeMe(pos, hd);
   navCamera(pos, hd, p.speed);

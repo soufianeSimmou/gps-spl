@@ -106,3 +106,27 @@ export async function fetchJson(url, opts = {}, timeoutMs = 20000) {
     return data;
   } finally { clearTimeout(timer); }
 }
+
+/**
+ * Arrondit les angles d'une polyligne (affichage uniquement, le guidage garde la géométrie exacte).
+ * Chaque sommet est remplacé par une petite courbe de Bézier ; la coupe est limitée à maxCut mètres.
+ */
+export function smoothLine(coords, maxCut = 14, steps = 5) {
+  if (!coords || coords.length < 3) return coords;
+  const out = [coords[0]];
+  for (let i = 1; i < coords.length - 1; i++) {
+    const a = coords[i - 1], b = coords[i], c = coords[i + 1];
+    const dab = dist(a, b), dbc = dist(b, c);
+    const turn = Math.abs(((bearing(a, b) - bearing(b, c) + 540) % 360) - 180);
+    if (dab < 1 || dbc < 1 || turn < 4) { out.push(b); continue; } // quasi droit : inutile
+    const t1 = Math.min(maxCut, dab * 0.45) / dab, t2 = Math.min(maxCut, dbc * 0.45) / dbc;
+    const p0 = [b[0] + (a[0] - b[0]) * t1, b[1] + (a[1] - b[1]) * t1];
+    const p2 = [b[0] + (c[0] - b[0]) * t2, b[1] + (c[1] - b[1]) * t2];
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps, u = 1 - t;
+      out.push([u * u * p0[0] + 2 * u * t * b[0] + t * t * p2[0], u * u * p0[1] + 2 * u * t * b[1] + t * t * p2[1]]);
+    }
+  }
+  out.push(coords[coords.length - 1]);
+  return out;
+}
