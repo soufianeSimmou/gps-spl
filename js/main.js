@@ -4,6 +4,7 @@ import { getRoutes, maneuverSvg } from "./route.js";
 import { Navigator, voice } from "./nav.js";
 import { initSearch, reverse } from "./search.js";
 import { RestrictionLayer } from "./restrictions.js";
+import { buildStyle } from "./mapstyle.js";
 
 /* ================= état ================= */
 let mode = "browse";          // browse | preview | nav
@@ -16,13 +17,12 @@ let sim = null, rerouting = false, lastReroute = 0, arrivedAt = 0;
 let startIsGuess = false;
 
 /* ================= carte ================= */
-const STYLES = { day: "https://tiles.openfreemap.org/styles/liberty", night: "https://tiles.openfreemap.org/styles/dark" };
 const autoTheme = () => { const h = new Date().getHours(); return h >= 20 || h < 7 ? "night" : "day"; };
 let theme = localStorage.getItem("gpsspl-theme") || autoTheme();
 document.documentElement.dataset.theme = theme;
 
 const map = new maplibregl.Map({
-  container: "map", style: STYLES[theme], center: [2.4, 46.6], zoom: 5.2,
+  container: "map", style: buildStyle(theme), center: [2.4, 46.6], zoom: 5.2,
   attributionControl: { compact: true }, dragRotate: true, pitchWithRotate: true, maxPitch: 65,
 });
 map.touchZoomRotate.enableRotation();
@@ -36,9 +36,9 @@ map.on("style.load", () => {
   map.addLayer({ id: "route-alt", type: "line", source: "routes", filter: ["==", ["get", "sel"], 0],
     layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#8b95a7", "line-width": 7, "line-opacity": 0.8 } }, firstSymbol);
   map.addLayer({ id: "route-casing", type: "line", source: "routes", filter: ["==", ["get", "sel"], 1],
-    layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#1442a6", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 7, 16, 16] } }, firstSymbol);
+    layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": theme === "night" ? "#e0f2fe" : "#0b5fae", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 7, 16, 16] } }, firstSymbol);
   map.addLayer({ id: "route-main", type: "line", source: "routes", filter: ["==", ["get", "sel"], 1],
-    layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#3b82f6", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 4, 16, 11] } }, firstSymbol);
+    layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": theme === "night" ? "#38bdf8" : "#1f8ef1", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 4, 16, 11] } }, firstSymbol);
   restr.addLayers();
 });
 map.on("click", "route-alt", (e) => { if (mode === "preview") selectRoute(+e.features[0].properties.i); });
@@ -56,7 +56,7 @@ $("fabTheme").onclick = () => {
   theme = theme === "day" ? "night" : "day";
   localStorage.setItem("gpsspl-theme", theme);
   document.documentElement.dataset.theme = theme;
-  map.setStyle(STYLES[theme], { diff: false });
+  map.setStyle(buildStyle(theme), { diff: false });
 };
 
 /* ---- marqueurs ---- */
