@@ -1,0 +1,157 @@
+/* ---------- polices (hébergées localement) ---------- */
+@font-face{font-family:Barlow;font-weight:500;font-display:swap;src:url(fonts/Barlow-500.woff2) format("woff2")}
+@font-face{font-family:Barlow;font-weight:600;font-display:swap;src:url(fonts/Barlow-600.woff2) format("woff2")}
+@font-face{font-family:Barlow;font-weight:700;font-display:swap;src:url(fonts/Barlow-700.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:600;font-display:swap;src:url(fonts/BarlowCondensed-600.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(fonts/BarlowCondensed-700.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:800;font-display:swap;src:url(fonts/BarlowCondensed-800.woff2) format("woff2")}
+
+:root{
+  --bg:#0e0f11; --panel:#17191d; --panel2:#212429; --line:#2e3238;
+  --text:#f2f1ec; --muted:#8e949c;
+  --hivis:#ffc400; --hivis-ink:#141000;
+  --motorway:#1b4e9b; --ok:#2e9e4f; --bad:#e1322b; --warn:#ffb020;
+  --st:env(safe-area-inset-top); --sb:env(safe-area-inset-bottom);
+  --cond:"Barlow Condensed",Barlow,system-ui,sans-serif;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);
+  font:500 16px/1.35 Barlow,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-font-smoothing:antialiased}
+input,select{-webkit-user-select:text;user-select:text}
+#map{position:fixed;inset:0}
+.maplibregl-ctrl-bottom-right,.maplibregl-ctrl-bottom-left{bottom:calc(var(--sheet-h,0px) + 4px)}
+svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+button{font:inherit;color:inherit;border:0;cursor:pointer}
+button:disabled{opacity:.4}
+[hidden]{display:none!important}
+.muted{color:var(--muted)}
+
+/* ---------- recherche ---------- */
+#top{position:fixed;top:calc(var(--st) + 10px);left:10px;right:10px;z-index:10;max-width:560px}
+.searchbar{display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:6px;
+  padding:0 4px 0 12px;height:52px;box-shadow:0 6px 16px rgba(0,0,0,.35)}
+.searchbar .ico{width:20px;height:20px;color:var(--hivis);flex:0 0 20px;stroke-width:2.4}
+.searchbar input{flex:1;min-width:0;background:transparent;border:0;outline:0;color:var(--text);font:600 18px Barlow,system-ui;height:100%}
+.searchbar input::placeholder{color:var(--muted);font-weight:500}
+.iconbtn{background:transparent;width:42px;height:42px;border-radius:4px;color:var(--muted);flex:0 0 42px;display:grid;place-items:center}
+.iconbtn svg{width:20px;height:20px}
+
+/* plaque véhicule */
+.chip{margin-top:8px;display:inline-flex;align-items:center;gap:8px;background:var(--hivis);color:var(--hivis-ink);
+  border-radius:4px;padding:5px 10px 5px 8px;font:700 16px/1 var(--cond);letter-spacing:.03em;
+  box-shadow:0 3px 10px rgba(0,0,0,.35)}
+.chip svg{width:22px;height:22px;stroke-width:1.8}
+.chip .adr{background:#f97316;color:#000;padding:2px 5px;border:1.5px solid #000;border-radius:2px;font-size:13px}
+
+#results{margin-top:8px;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:auto;max-height:55vh;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+#results .r{display:flex;gap:10px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}
+#results .r:last-child{border-bottom:0}
+#results .r:active{background:var(--panel2)}
+#results .r .t{font-weight:700}
+#results .r .s{font-size:14px;color:var(--muted)}
+#results .r .k{font:600 15px var(--cond);color:var(--muted);margin-left:auto;white-space:nowrap}
+#results .h{padding:10px 14px 4px;font:700 13px var(--cond);color:var(--hivis);text-transform:uppercase;letter-spacing:.1em}
+
+/* ---------- boutons carte ---------- */
+#fabs{position:fixed;right:10px;bottom:calc(var(--sheet-h,0px) + 40px);display:flex;flex-direction:column;gap:8px;z-index:9}
+.fab{width:50px;height:50px;border-radius:6px;background:var(--panel);border:1px solid var(--line);box-shadow:0 4px 12px rgba(0,0,0,.35);display:grid;place-items:center}
+.fab svg{width:24px;height:24px}
+.fab.on{background:var(--hivis);color:var(--hivis-ink);border-color:var(--hivis)}
+.fab.busy svg{animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.3}}
+
+/* compteur de vitesse */
+#speed{position:fixed;left:10px;bottom:calc(var(--sheet-h,0px) + 40px);z-index:9;min-width:70px;padding:6px 8px 4px;border-radius:6px;
+  background:var(--panel);border:1px solid var(--line);text-align:center;box-shadow:0 4px 12px rgba(0,0,0,.35)}
+#speed b{display:block;font:800 34px/1 var(--cond);font-variant-numeric:tabular-nums}
+#speed span{font:700 11px var(--cond);letter-spacing:.1em;color:var(--muted);text-transform:uppercase}
+.pill{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--sheet-h,0px) + 46px);z-index:9;background:var(--hivis);color:var(--hivis-ink);
+  padding:12px 22px;border-radius:4px;font:700 17px var(--cond);letter-spacing:.06em;text-transform:uppercase;box-shadow:0 4px 14px rgba(0,0,0,.4)}
+
+/* ---------- panneau du bas ---------- */
+#sheet{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--panel);border-top:3px solid var(--hivis);
+  padding:12px 12px calc(12px + var(--sb));box-shadow:0 -6px 20px rgba(0,0,0,.4);max-width:640px;margin:0 auto}
+#sheet.empty{display:none}
+.dest{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.dname{flex:1;font:700 22px/1.1 var(--cond);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase;letter-spacing:.02em}
+.rcard{display:flex;align-items:center;gap:12px;padding:9px 12px 9px 14px;border-radius:4px;background:var(--panel2);margin-bottom:6px;position:relative;overflow:hidden}
+.rcard::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:transparent}
+.rcard.sel::before{background:var(--hivis)}
+.rcard .big{font:800 30px/1 var(--cond);font-variant-numeric:tabular-nums}
+.rcard .sub{color:var(--muted);font-size:14px;margin-top:2px}
+.rcard .tags{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.tag{font:700 12px var(--cond);letter-spacing:.06em;text-transform:uppercase;padding:3px 6px;border-radius:2px;background:var(--line);color:var(--text)}
+.tag.mw{background:var(--motorway);color:#fff}
+.tag.toll{background:var(--hivis);color:var(--hivis-ink)}
+.warn{border-left:4px solid var(--warn);background:#2a2210;color:#ffd98a;padding:8px 10px;font-size:14px;margin-bottom:8px;border-radius:2px}
+.warn.err{border-color:var(--bad);background:#2b1414;color:#ffb4b0}
+.actions{display:flex;gap:6px}
+.actions button{height:54px;border-radius:4px;padding:0 14px;font:700 18px var(--cond);letter-spacing:.06em;text-transform:uppercase;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.actions button svg{width:20px;height:20px}
+.primary{flex:1;background:var(--hivis);color:var(--hivis-ink)}
+.secondary{background:var(--panel2);border:1px solid var(--line)}
+.danger{flex:1;background:var(--bad);color:#fff}
+.navstats{display:grid;grid-template-columns:repeat(3,1fr);margin:0 0 10px;text-align:center}
+.navstats div+div{border-left:1px solid var(--line)}
+.navstats b{display:block;font:800 30px/1.05 var(--cond);font-variant-numeric:tabular-nums}
+.navstats span{font:700 12px var(--cond);color:var(--muted);text-transform:uppercase;letter-spacing:.1em}
+#loading{display:flex;align-items:center;gap:12px;padding:10px 4px;font-weight:600}
+.spin{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--hivis);animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+
+/* ---------- bandeau de guidage (façon panneau d'autoroute) ---------- */
+#banner{display:none;position:fixed;top:calc(var(--st) + 8px);left:8px;right:8px;z-index:10;max-width:640px;margin:0 auto}
+.mode-nav #banner{display:block}
+.mode-nav #top{display:none}
+.man{display:flex;align-items:center;gap:12px;background:var(--motorway);border-radius:8px;padding:12px 14px;
+  box-shadow:inset 0 0 0 3px var(--motorway),inset 0 0 0 5px #fff,0 6px 18px rgba(0,0,0,.45)}
+.offroute .man{background:#8a5a00;box-shadow:inset 0 0 0 3px #8a5a00,inset 0 0 0 5px #fff,0 6px 18px rgba(0,0,0,.45)}
+.bicon{width:62px;height:62px;flex:0 0 62px;color:#fff}
+.bicon svg{width:100%;height:100%;stroke-width:2.8}
+.btxt{min-width:0}
+.bdist{font:800 42px/1 var(--cond);font-variant-numeric:tabular-nums}
+.binstr{font:600 19px/1.2 Barlow,system-ui;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin-top:2px}
+.bthen{display:inline-flex;align-items:center;gap:6px;margin-top:6px;background:var(--panel);border-radius:4px;padding:5px 10px;font:700 15px var(--cond);text-transform:uppercase;letter-spacing:.06em}
+.bthen svg{width:22px;height:22px}
+
+/* ---------- marqueurs ---------- */
+.me{width:44px;height:44px}
+.me svg{width:100%;height:100%;filter:drop-shadow(0 2px 3px rgba(0,0,0,.6))}
+.me .a{fill:var(--hivis);stroke:#000;stroke-width:2}
+
+/* ---------- fenêtres ---------- */
+.modal{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center}
+.mcard{background:var(--panel);width:100%;max-width:560px;border-top:3px solid var(--hivis);padding:16px 16px calc(16px + var(--sb));max-height:92vh;overflow:auto}
+.mcard.tall{height:85vh}
+.mcard h2{margin:0;font:800 26px/1.1 var(--cond);text-transform:uppercase;letter-spacing:.03em}
+.mcard p{line-height:1.45}
+.mhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+.field{margin-bottom:12px}
+.field label,.sect{display:block;font:700 13px var(--cond);color:var(--muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:.08em}
+.field input,.field select{width:100%;font:700 20px var(--cond);color:var(--text);background:var(--panel2);border:1px solid var(--line);
+  border-radius:4px;padding:9px 12px;outline:0;-webkit-appearance:none;appearance:none;font-variant-numeric:tabular-nums}
+.field select{font:600 17px Barlow,system-ui}
+.field input:focus,.field select:focus{border-color:var(--hivis)}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line);font-weight:600}
+.switch input{width:50px;height:30px;flex:0 0 50px;border-radius:4px;position:relative;background:var(--line);-webkit-appearance:none;appearance:none;margin:0;transition:.15s}
+.switch input:checked{background:var(--hivis)}
+.switch input::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:2px;background:#fff;transition:.15s}
+.switch input:checked::after{left:23px;background:#000}
+.mcard .primary{width:100%;height:54px;border-radius:4px;font:700 19px var(--cond);letter-spacing:.06em;text-transform:uppercase;margin-top:10px}
+.step{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.step .si{width:32px;height:32px;flex:0 0 32px;color:var(--hivis)}
+.step .si svg{width:100%;height:100%}
+.step .st{flex:1;min-width:0}
+.step .sd{font:700 15px var(--cond);color:var(--muted);white-space:nowrap}
+.step.done{opacity:.35}
+
+#toast{position:fixed;left:50%;top:calc(var(--st) + 84px);transform:translateX(-50%);z-index:40;background:#000;color:#fff;border-left:4px solid var(--hivis);
+  padding:10px 14px;border-radius:2px;font-size:15px;font-weight:600;opacity:0;transition:.2s;pointer-events:none;max-width:90vw}
+#toast.on{opacity:1}
+
+.maplibregl-popup-content{background:var(--panel);color:var(--text);border-radius:4px;padding:10px 12px;font-family:Barlow,system-ui;border-top:3px solid var(--hivis)}
+.maplibregl-popup-tip{border-top-color:var(--panel)!important;border-bottom-color:var(--panel)!important}
+.popgo{margin-top:8px;background:var(--hivis);color:var(--hivis-ink);font:700 16px var(--cond);letter-spacing:.06em;text-transform:uppercase;border-radius:4px;padding:9px 14px;width:100%}
+.restr-pop b{display:block;margin-bottom:4px;font:700 16px var(--cond);text-transform:uppercase;letter-spacing:.04em}
+.restr-pop b.block{color:#ff6b63}

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="GPS SPL">
+<meta name="theme-color" content="#0e0f11">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5/dist/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+<title>GPS SPL</title>
+</head>
+<body class="mode-browse">
+<div id="map"></div>
+
+<!-- Barre de recherche -->
+<div id="top">
+  <div class="searchbar">
+    <svg viewBox="0 0 24 24" class="ico"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+    <input id="q" placeholder="Où allez-vous ?" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+    <button id="qClear" class="iconbtn" aria-label="Effacer" hidden><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <button id="vehChip" class="chip"></button>
+  <div id="results" hidden></div>
+</div>
+
+<!-- Bandeau de navigation -->
+<div id="banner">
+  <div class="man">
+    <div id="bIcon" class="bicon"></div>
+    <div class="btxt">
+      <div id="bDist" class="bdist"></div>
+      <div id="bInstr" class="binstr"></div>
+    </div>
+  </div>
+  <div id="bThen" class="bthen" hidden></div>
+</div>
+
+<!-- Boutons flottants -->
+<div id="fabs">
+  <button id="fabRestr" class="fab" aria-label="Restrictions PL" title="Restrictions PL">
+    <svg viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg>
+  </button>
+  <button id="fabTheme" class="fab" aria-label="Jour / nuit" title="Jour / nuit">
+    <svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+  </button>
+  <button id="fabLocate" class="fab" aria-label="Ma position" title="Ma position">
+    <svg viewBox="0 0 24 24"><path d="M12 2l7 19-7-4-7 4z" transform="rotate(0 12 12)"/></svg>
+  </button>
+</div>
+<div id="speed" hidden><b id="speedVal">0</b><span>km/h</span></div>
+<button id="recenter" class="pill" hidden>Recentrer</button>
+
+<!-- Feuille du bas -->
+<div id="sheet">
+  <!-- aperçu d'itinéraire -->
+  <div id="preview" hidden>
+    <div class="dest"><div id="pvName" class="dname"></div><button id="pvClose" class="iconbtn" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div id="pvRoutes"></div>
+    <div id="pvWarn" class="warn" hidden></div>
+    <div class="actions">
+      <button id="btnGo" class="primary">Démarrer</button>
+      <button id="btnSim" class="secondary">Simuler</button>
+      <button id="btnSteps" class="secondary">Étapes</button>
+    </div>
+  </div>
+  <!-- navigation -->
+  <div id="navbar" hidden>
+    <div class="navstats">
+      <div><b id="nEta">--:--</b><span>arrivée</span></div>
+      <div><b id="nTime">–</b><span>restant</span></div>
+      <div><b id="nDist">–</b><span>distance</span></div>
+    </div>
+    <div class="actions">
+      <button id="btnStop" class="danger">Arrêter</button>
+      <button id="btnMute" class="secondary" aria-label="Voix"></button>
+      <button id="btnSimSpeed" class="secondary" hidden>×4</button>
+      <button id="btnSteps2" class="secondary">Étapes</button>
+    </div>
+  </div>
+  <div id="loading" hidden><div class="spin"></div><span id="loadingTxt">Calcul de l'itinéraire poids lourd…</span></div>
+</div>
+
+<!-- Panneau véhicule -->
+<div id="vehPanel" class="modal" hidden>
+  <div class="mcard">
+    <div class="mhead"><h2>Mon véhicule</h2><button class="iconbtn" data-close aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="field"><label>Type</label><select id="vPreset"></select></div>
+    <div class="grid2">
+      <div class="field"><label>Hauteur (m)</label><input id="vHeight" inputmode="decimal"></div>
+      <div class="field"><label>Largeur (m)</label><input id="vWidth" inputmode="decimal"></div>
+      <div class="field"><label>Longueur (m)</label><input id="vLength" inputmode="decimal"></div>
+      <div class="field"><label>Poids total (t)</label><input id="vWeight" inputmode="decimal"></div>
+      <div class="field"><label>Charge / essieu (t)</label><input id="vAxle" inputmode="decimal"></div>
+      <div class="field"><label>Nombre d'essieux</label><input id="vAxles" inputmode="numeric"></div>
+    </div>
+    <label class="switch"><span>Matières dangereuses (ADR)</span><input type="checkbox" id="vHazmat"></label>
+    <label class="switch"><span>Éviter les péages</span><input type="checkbox" id="vTolls"></label>
+    <label class="switch"><span>Éviter les autoroutes</span><input type="checkbox" id="vHighways"></label>
+    <label class="switch"><span>Éviter les ferries</span><input type="checkbox" id="vFerry"></label>
+    <div class="field"><label>Vitesse max du véhicule (km/h)</label><input id="vSpeed" inputmode="numeric"></div>
+    <button id="vSave" class="primary">Enregistrer</button>
+  </div>
+</div>
+
+<!-- Liste des étapes -->
+<div id="stepsPanel" class="modal" hidden>
+  <div class="mcard tall">
+    <div class="mhead"><h2>Étapes</h2><button class="iconbtn" data-close aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div id="stepsList"></div>
+  </div>
+</div>
+
+<!-- Avertissement premier lancement -->
+<div id="disclaimer" class="modal" hidden>
+  <div class="mcard">
+    <h2>GPS SPL</h2>
+    <p>Cet itinéraire tient compte de la <b>hauteur, du poids, de la largeur, de la longueur et des interdictions poids lourds</b> connues dans OpenStreetMap.</p>
+    <p class="muted">Les données peuvent être incomplètes ou erronées. <b>La signalisation routière prime toujours.</b> Ne manipule pas le téléphone en roulant.</p>
+    <button id="discOk" class="primary">J'ai compris</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5/dist/maplibre-gl.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
