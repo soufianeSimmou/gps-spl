@@ -160,3 +160,13 @@ button:disabled{opacity:.45}
 .popgo{margin-top:10px;background:var(--sky);color:#fff;font-weight:900;border-radius:999px;padding:10px 14px;width:100%;box-shadow:0 3px 0 var(--sky-dark)}
 .restr-pop b{display:block;margin-bottom:4px;font-weight:900}
 .restr-pop b.block{color:var(--bad)}
+
+/* ---------- double vérification ---------- */
+.check{display:flex;align-items:center;gap:10px;border-radius:16px;padding:10px 14px;font-size:14px;margin-bottom:8px;background:var(--panel2)}
+.check.ok{background:#dcf7e7;color:#0d6b37}
+.check.warn{background:#fff4d6;color:#7a5200}
+.check.bad{background:#ffe3e3;color:#a11a1a}
+:root[data-theme="night"] .check.ok{background:#123826;color:#8ff0b8}
+:root[data-theme="night"] .check.warn{background:#3d3112;color:#ffd98a}
+:root[data-theme="night"] .check.bad{background:#471c1c;color:#ffb4b0}
+.spin.sm{width:18px;height:18px;border-width:3px;flex:0 0 18px}

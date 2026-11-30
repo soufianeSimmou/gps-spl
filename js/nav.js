@@ -1,4 +1,4 @@
-import { nearestOnSeg, pointAlong, bearing, clamp, spokenDist } from "./util.js";
+import { nearestOnSeg, pointAlong, bearing, clamp, spokenDist, dist } from "./util.js";
 
 const isArrival = (m) => m.type === 4 || m.type === 5 || m.type === 6;
 const lcFirst = (s) => (s && /^[A-ZÀ-Ý][a-zà-ÿ]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s || "");
@@ -40,22 +40,33 @@ export class Navigator {
   /** p : {lon, lat, speed, acc}. Renvoie l'état de guidage. */
   update(p) {
     const c = this.r.coords, cum = this.r.cum, pt = [p.lon, p.lat];
-    let best = { d: Infinity, i: this.seg, t: 0 };
+    // Recalage : le segment le plus proche ne suffit pas (l'itinéraire repasse parfois à 20-40 m de lui-même
+    // en sens inverse : demi-tour par un échangeur, chaussée opposée). On pénalise donc les segments à contre-sens
+    // du cap GPS et les sauts en avant improbables par rapport à la progression déjà faite.
+    const prev = this.along ?? 0;
+    const hdOk = p.heading != null && !Number.isNaN(p.heading) && (p.speed || 0) > 3;
+    const maxJump = Math.max(100, (p.speed || 0) * 4);
+    let best;
     const scan = (a, b) => {
       for (let i = a; i <= b; i++) {
         const q = nearestOnSeg(pt, c[i], c[i + 1]);
-        if (q.d < best.d) best = { d: q.d, i, t: q.t };
+        let cost = q.d;
+        if (hdOk && Math.abs(((bearing(c[i], c[i + 1]) - p.heading + 540) % 360) - 180) > 100) cost += 80;
+        const jump = cum[i] + q.t * (cum[i + 1] - cum[i]) - prev - maxJump;
+        if (jump > 0) cost += 0.1 * jump;
+        if (!best || cost < best.cost) best = { d: q.d, i, t: q.t, cost };
       }
     };
     scan(Math.max(0, this.seg - 3), Math.min(c.length - 2, this.seg + 250));
-    if (best.d > 60) scan(0, c.length - 2); // perdu : recherche sur toute la ligne
+    if (best.d > 60) { best = null; scan(0, c.length - 2); } // perdu : recherche sur toute la ligne
 
     const tol = 45 + clamp(p.acc || 0, 0, 50);
     if (best.d > tol) this.off++; else { this.off = 0; this.seg = best.i; }
     const offRoute = this.off >= 3;
 
     const i = this.off ? this.seg : best.i;
-    const along = this.off ? cum[this.seg] : cum[i] + best.t * (cum[i + 1] - cum[i]);
+    const along = this.off ? prev : cum[i] + best.t * (cum[i + 1] - cum[i]);
+    this.along = along;
     const ms = this.r.maneuvers;
     let k = ms.findIndex((m) => cum[m.idx] > along + 3);
     if (k < 0) k = ms.length - 1;
@@ -73,7 +84,9 @@ export class Navigator {
     const heading = bearing(c[snapped.i], c[Math.min(c.length - 1, snapped.i + 1)]);
 
     if (!offRoute) this.announce(k, dMan, p.speed);
-    if (!this.arrived && (remDist < 25 || (isArrival(man) && dMan < 20))) {
+    // arrivée : seulement si la position GPS réelle est vraiment proche de la fin (évite les fausses arrivées)
+    const nearEnd = dist(pt, c[c.length - 1]) < 50;
+    if (!this.arrived && nearEnd && (remDist < 25 || (isArrival(man) && dMan < 20))) {
       this.arrived = true;
       voice.say(man.verbal_pre_transition_instruction || "Vous êtes arrivé à destination.");
     }

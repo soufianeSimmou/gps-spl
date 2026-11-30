@@ -5,31 +5,50 @@ const VALHALLA = "https://valhalla1.openstreetmap.de/route";
 
 /**
  * Calcule un itinéraire poids lourd.
- * from/to : {lon, lat}; heading : cap actuel (pour éviter un demi-tour au recalcul)
+ * from/to : {lon, lat}; heading : cap actuel (pour éviter un demi-tour au recalcul);
+ * exclude : polygones à éviter (rues interdites détectées par la double vérification)
  */
-export async function getRoutes(from, to, { heading = null, alternates = 2 } = {}) {
+export async function getRoutes(from, to, { heading = null, alternates = 2, exclude = null } = {}) {
   const start = { lat: from.lat, lon: from.lon, type: "break" };
   if (heading != null) { start.heading = Math.round(heading); start.heading_tolerance = 60; }
-  const body = {
-    locations: [start, { lat: to.lat, lon: to.lon, type: "break" }],
-    costing: "truck",
-    costing_options: { truck: costing() },
-    directions_options: { language: "fr-FR", units: "kilometers" },
-    alternates,
+  const truck = {
+    ...costing(),
+    hgv_no_access_penalty: 43200,   // = interdit (ne jamais baisser)
+    ignore_restrictions: false, ignore_access: false, ignore_oneways: false,
+    exclude_unpaved: true, use_living_streets: 0, use_tracks: 0,
+    low_class_penalty: 60, service_penalty: 60, use_truck_route: 0,
   };
-  let data;
+  const body = (strictDest) => ({
+    // destination : ne pas se caler sur une rue interdite au véhicule (sinon on la parcourt sans contrôle)
+    locations: [start, { lat: to.lat, lon: to.lon, type: "break", ...(strictDest ? { search_filter: { exclude_restricted: true } } : {}) }],
+    costing: "truck",
+    costing_options: { truck },
+    language: "fr-FR", units: "kilometers",
+    alternates,
+    ...(exclude && exclude.length ? { exclude_polygons: exclude } : {}),
+  });
+  const call = (strictDest) => fetchJson(VALHALLA, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body(strictDest)) }, 30000);
+  let data, destRestricted = false;
   try {
-    data = await fetchJson(VALHALLA, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, 30000);
+    try { data = await call(true); }
+    catch (e) {
+      const code = e.data && e.data.error_code;
+      if (code !== 442 && code !== 170 && code !== 171) throw e;
+      data = await call(false); // la destination elle-même est dans une rue restreinte
+      destRestricted = true;
+    }
   } catch (e) {
     const code = e.data && e.data.error_code;
     if (code === 442 || code === 443) throw new Error("Aucun itinéraire autorisé pour ce véhicule n'a été trouvé.");
-    if (code === 171 || code === 170) throw new Error("Point de départ ou d'arrivée trop loin d'une route.");
+    if (code === 170) throw new Error("Destination inaccessible : elle n'est desservie que par des routes interdites à ce véhicule.");
+    if (code === 171) throw new Error("Point de départ ou d'arrivée trop loin d'une route praticable.");
     if (e.status === 429) throw new Error("Serveur d'itinéraire saturé, réessaie dans quelques secondes.");
     if (e.name === "AbortError") throw new Error("Le serveur d'itinéraire ne répond pas.");
     throw new Error("Impossible de calculer l'itinéraire (" + e.message + ").");
   }
+  if (data.warnings && data.warnings.length) console.warn("Valhalla :", data.warnings);
   const trips = [data.trip, ...(data.alternates || []).map((a) => a.trip)];
-  return trips.map(parseTrip);
+  return trips.map((t) => ({ ...parseTrip(t), destRestricted }));
 }
 
 function parseTrip(trip) {

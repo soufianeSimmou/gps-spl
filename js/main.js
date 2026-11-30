@@ -5,6 +5,7 @@ import { Navigator, voice } from "./nav.js";
 import { initSearch, reverse } from "./search.js";
 import { RestrictionLayer } from "./restrictions.js";
 import { buildStyle } from "./mapstyle.js";
+import { verifyAndFix } from "./verify.js";
 
 /* ================= état ================= */
 let mode = "browse";          // browse | preview | nav
@@ -172,23 +173,75 @@ function setDestination(place) {
   computeRoutes();
 }
 
+let routeReq = 0, lastFrom = null;
 async function computeRoutes() {
+  const my = ++routeReq;
   let from = myPos;
   startIsGuess = !from;
   if (!from) { const c = map.getCenter(); from = { lon: c.lng, lat: c.lat }; }
+  lastFrom = from; navExclusions = [];
   setMode("preview");
   loading(true, "Calcul de l'itinéraire poids lourd…");
   try {
-    routes = await getRoutes(from, dest, { heading: (myPos?.speed || 0) > 2 ? heading : null });
+    const rs = await getRoutes(from, dest, { heading: (myPos?.speed || 0) > 2 ? heading : null });
+    if (my !== routeReq || mode !== "preview") return;
+    routes = rs;
     sel = 0;
     drawRoutes(routes, sel);
     loading(false);
     renderPreview();
     fitRoute(routes[0]);
   } catch (e) {
+    if (my !== routeReq || mode !== "preview") return;
     loading(false);
     renderPreview(e.message);
   }
+}
+
+/* ================= double vérification des panneaux ================= */
+const checks = new WeakMap(); // itinéraire -> {status, avoided, remaining, exclusions}
+let navExclusions = [];       // rues à éviter pour les recalculs en cours de navigation
+function checkRoute(r) {
+  if (!r || checks.has(r)) return;
+  const from = lastFrom, to = dest;
+  checks.set(r, { status: "pending" });
+  verifyAndFix(r, async (ex) => (await getRoutes(from, to, { alternates: 0, exclude: ex }))[0])
+    .then(async (res) => {
+      if (dest !== to) return;
+      const st = { status: res.avoided.length ? "fixed" : res.remaining.length ? "warn" : "ok", avoided: res.avoided, remaining: res.remaining, exclusions: res.exclusions };
+      checks.set(r, st);
+      if (res.exclusions.length) navExclusions = res.exclusions;
+      if (mode === "nav" && navRoute === r && res.avoided.length && myPos) {
+        // en route : on recalcule depuis la position actuelle en évitant les rues trouvées
+        const nr = (await getRoutes(myPos, dest, { heading, alternates: 0, exclude: navExclusions }))[0];
+        if (mode !== "nav" || navRoute !== r) return;
+        checks.set(nr, { ...st, status: "fixed" });
+        navRoute = nr; nav = new Navigator(nr); routes = [nr]; drawRoutes(routes, 0);
+        voice.say("Itinéraire corrigé pour éviter une rue interdite à votre véhicule.");
+        toast("Itinéraire corrigé : " + res.avoided.map((a) => `${a.name} (${a.reason})`).slice(0, 2).join(", "), 5000);
+      } else if (res.route !== r) {
+        checks.set(res.route, st);
+        const i = routes.indexOf(r);
+        if (i >= 0) { routes[i] = res.route; drawRoutes(routes, sel); }
+      }
+      if (mode === "preview") renderPreview();
+    })
+    .catch(() => { checks.set(r, { status: "error" }); if (mode === "preview") renderPreview(); });
+}
+
+function checkText(r) {
+  const c = checks.get(r);
+  const lst = (a) => a.slice(0, 3).map((x) => `${x.name} (${x.reason})`).join(", ") + (a.length > 3 ? `… (+${a.length - 3})` : "");
+  if (!c || c.status === "pending") return { cls: "pending", html: `<div class="spin sm"></div>Vérification des panneaux PL sur le trajet…` };
+  if (c.status === "error") return { cls: "warn", html: "Vérification des panneaux indisponible (serveur saturé). Reste attentif à la signalisation." };
+  const parts = [];
+  let cls = "ok";
+  if (c.avoided.length) parts.push(`Trajet corrigé : évite ${esc(lst(c.avoided))}.`);
+  const atEnd = c.remaining.filter((x) => x.atEnd), stuck = c.remaining.filter((x) => !x.atEnd);
+  if (atEnd.length) { cls = "warn"; parts.push(`Départ ou arrivée dans une rue limitée : ${esc(lst(atEnd))}. Accès seulement si tu y livres.`); }
+  if (stuck.length) { cls = "bad"; parts.push(`Passage impossible à éviter : ${esc(lst(stuck))}.`); }
+  if (!parts.length) parts.push("Trajet vérifié : aucun panneau interdisant ton véhicule détecté.");
+  return { cls, html: parts.join("<br>") };
 }
 
 function fitRoute(r) {
@@ -218,7 +271,15 @@ function renderPreview(error) {
     const end = r.coords[r.coords.length - 1];
     const gap = dist(end, [dest.lon, dest.lat]);
     if (gap > 150) warn.push(`Destination non accessible en PL : l'itinéraire s'arrête à ${fmtDist(gap)} (accès interdit ou restreint).`);
+    if (r.destRestricted) warn.push("La destination est dans une rue interdite ou restreinte pour ton véhicule.");
     if (startIsGuess) warn.push("GPS pas encore disponible : départ = centre de la carte.");
+  }
+  const chk = $("pvCheck");
+  if (error || !routes[sel]) chk.hidden = true;
+  else {
+    checkRoute(routes[sel]);
+    const t = checkText(routes[sel]);
+    chk.hidden = false; chk.className = "check " + t.cls; chk.innerHTML = t.html;
   }
   $("pvWarn").hidden = !warn.length;
   $("pvWarn").innerHTML = warn.map(esc).join("<br>");
@@ -278,6 +339,7 @@ $("btnGo").onclick = () => startNav(false);
 $("btnSim").onclick = () => startNav(true);
 
 function stopNav() {
+  routeReq++;
   stopSim();
   nav = null; navRoute = null; lastState = null;
   keepAwake(false);
@@ -347,12 +409,14 @@ function navCamera(pos, hd, speed) {
 async function reroute() {
   if (rerouting || Date.now() - lastReroute < 8000 || !dest) return;
   rerouting = true; lastReroute = Date.now();
+  const forNav = nav;
   voice.say("Recalcul de l'itinéraire.");
   try {
-    const rs = await getRoutes(myPos, dest, { heading, alternates: 0 });
-    if (mode !== "nav") return;
+    const rs = await getRoutes(myPos, dest, { heading, alternates: 0, exclude: navExclusions });
+    if (mode !== "nav" || nav !== forNav) return;
     navRoute = rs[0]; nav = new Navigator(navRoute);
     routes = [navRoute]; drawRoutes(routes, 0);
+    lastFrom = myPos; checkRoute(navRoute);
   } catch (e) {
     toast(e.message);
   } finally { rerouting = false; }

@@ -33,15 +33,18 @@ function parseWeight(v) {
 const f2 = (x, u) => `${x.toFixed(x < 10 && x % 1 ? 2 : 1).replace(/\.?0+$/, "").replace(".", ",")} ${u}`;
 
 /** Transforme les tags OSM en étiquette + niveau (block = interdit pour MON véhicule) */
-function classify(t) {
+export function classify(t) {
   const v = vehicle, out = [];
   let block = false;
+  // limitation de poids levée pour la desserte locale (ex. maxweightrating:conditional=none @ destination)
+  const weightDesserte = Object.entries(t).some(([k, val]) => /^max(weight|weightrating)(:hgv)?:conditional$/.test(k) && /none\s*@\s*\(?\s*(destination|delivery)/i.test(val));
   const chk = (key, parse, limit, unit, name) => {
     const x = parse(t[key]);
     if (x == null) return;
-    const b = x < limit;
+    const exempt = unit === "t" && name.startsWith("Poids") && weightDesserte;
+    const b = x < limit && !exempt;
     block ||= b;
-    out.push({ txt: `${name} ${f2(x, unit)}`, b });
+    out.push({ txt: `${name} ${f2(x, unit)}${exempt ? " (sauf desserte)" : ""}`, b });
   };
   chk("maxheight", parseLen, v.height, "m", "Hauteur");
   chk("maxheight:physical", parseLen, v.height, "m", "Hauteur");
@@ -50,13 +53,14 @@ function classify(t) {
   chk("maxweight", parseWeight, v.weight, "t", "Poids");
   chk("maxweightrating", parseWeight, v.weight, "t", "Poids");
   chk("maxweight:hgv", parseWeight, v.weight, "t", "Poids PL");
+  chk("maxweightrating:hgv", parseWeight, v.weight, "t", "Poids PL");
   chk("maxaxleload", parseWeight, v.axle, "t", "Essieu");
   const hgv = t.hgv;
   if (hgv === "no") { block = true; out.push({ txt: "Interdit PL", b: true }); }
   else if (["destination", "delivery", "private", "permissive"].includes(hgv)) out.push({ txt: hgv === "destination" ? "PL : desserte locale" : hgv === "delivery" ? "PL : livraisons" : "PL : accès restreint", b: false });
   if (v.hazmat && (t.hazmat === "no" || t["hazmat:water"] === "no")) { block = true; out.push({ txt: "Interdit ADR", b: true }); }
   if (!out.length) return null;
-  return { label: out.map((o) => o.txt).join(" · "), short: out[0].txt.replace(/^(Hauteur|Largeur|Longueur|Poids PL|Poids|Essieu) /, ""), block };
+  return { label: out.map((o) => o.txt).join(" · "), reason: (out.find((o) => o.b) || out[0]).txt, short: out[0].txt.replace(/^(Hauteur|Largeur|Longueur|Poids PL|Poids|Essieu) /, ""), block };
 }
 
 function query(b) {
@@ -68,6 +72,7 @@ function query(b) {
  way["highway"]["maxweight"]${bb};
  way["highway"]["maxweightrating"]${bb};
  way["highway"]["maxweight:hgv"]${bb};
+ way["highway"]["maxweightrating:hgv"]${bb};
  way["highway"]["maxwidth"]${bb};
  way["highway"]["maxlength"]${bb};
  way["highway"]["maxaxleload"]${bb};
@@ -78,11 +83,11 @@ function query(b) {
 out tags geom;`;
 }
 
-async function overpass(q) {
+export async function overpass(q, timeoutMs = 30000) {
   let lastErr;
   for (const url of SERVERS) {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 30000);
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
       const r = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded" }, signal: ctl.signal });
       if (!r.ok) throw new Error("HTTP " + r.status);

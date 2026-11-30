@@ -62,9 +62,9 @@ export function pointAlong(coords, cum, d) {
 }
 
 export function fmtDist(m) {
-  if (m < 950) return `${Math.max(10, Math.round(m / 10) * 10)} m`;
+  if (m < 995) return `${Math.max(10, Math.round(m / 10) * 10)} m`;
   const km = m / 1000;
-  return km < 10 ? `${km.toFixed(1).replace(".", ",")} km` : `${Math.round(km)} km`;
+  return km < 9.95 ? `${km.toFixed(1).replace(".", ",")} km` : `${Math.round(km)} km`;
 }
 export function fmtDur(s) {
   const min = Math.round(s / 60);
@@ -78,11 +78,11 @@ export function fmtClock(ts) {
 }
 /** Distance à prononcer, arrondie de façon naturelle */
 export function spokenDist(m) {
-  if (m < 1000) {
+  if (m < 950) {
     const r = m < 300 ? Math.round(m / 50) * 50 : Math.round(m / 100) * 100;
     return `${Math.max(50, r)} mètres`;
   }
-  const km = Math.round(m / 500) / 2;
+  const km = Math.max(1, Math.round(m / 500) / 2);
   if (km === 1) return "1 kilomètre";
   return `${String(km).replace(".", ",")} kilomètres`;
 }
