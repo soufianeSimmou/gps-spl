@@ -41,6 +41,11 @@ export const I = {
   reroute: s(`<path d="M5 20V13a5 5 0 0 1 5-5h9"/><path d="M15.5 4.5L19 8l-3.5 3.5"/>`),
   stop: s(`<rect x="6" y="6" width="12" height="12" rx="2.5"/>`),
   gps: s(`<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.8"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>`),
+  // pauses : tasse (pause 45 min), lit (fin de journée), pompe (station), P (parking)
+  cup: s(`<path d="M4.5 9.5h11.5v4.2a5.3 5.3 0 0 1-5.3 5.3h-.9a5.3 5.3 0 0 1-5.3-5.3z"/><path d="M16 11h1.4a2.4 2.4 0 0 1 0 4.8H16"/><path d="M8.3 3.8c-.8 1 .8 1.6 0 2.8M12.1 3.8c-.8 1 .8 1.6 0 2.8"/>`),
+  bed: s(`<path d="M2.8 19V6.5M2.8 15.5h18.4V19"/><path d="M21.2 15.5v-3.3a2.7 2.7 0 0 0-2.7-2.7H10.6v6"/><circle cx="6.6" cy="11.6" r="1.9"/>`),
+  fuel: s(`<path d="M4.8 20.5V5.6A1.6 1.6 0 0 1 6.4 4h6.2a1.6 1.6 0 0 1 1.6 1.6v14.9M3.4 20.5h12.2M7.4 8.2h4.4"/><path d="M14.2 11.2h1.6a1.6 1.6 0 0 1 1.6 1.6v3.8a1.5 1.5 0 0 0 3 0V9l-2.3-2.4"/>`),
+  parking: s(`<rect x="4" y="4" width="16" height="16" rx="4.5"/><path d="M10 16.5v-9h2.7a2.6 2.6 0 0 1 0 5.2H10"/>`),
 };
 
 /** Remplit tous les éléments [data-ico] de la page avec l'icône correspondante */

@@ -26,7 +26,7 @@ export const ttRouting = new Gate(), ttTraffic = new Gate();
 
 // manœuvres TomTom -> types Valhalla (utilisés pour les icônes et l'arrivée)
 const TYPE = {
-  DEPART: 1, ARRIVE: 4, ARRIVE_RIGHT: 5, ARRIVE_LEFT: 6, WAYPOINT_REACHED: 4, WAYPOINT_LEFT: 4, WAYPOINT_RIGHT: 4,
+  DEPART: 1, ARRIVE: 4, ARRIVE_RIGHT: 5, ARRIVE_LEFT: 6, WAYPOINT_REACHED: 4, WAYPOINT_LEFT: 6, WAYPOINT_RIGHT: 5,
   STRAIGHT: 8, FOLLOW: 8, KEEP_RIGHT: 23, BEAR_RIGHT: 9, TURN_RIGHT: 10, SHARP_RIGHT: 11,
   KEEP_LEFT: 24, BEAR_LEFT: 16, TURN_LEFT: 15, SHARP_LEFT: 14, MAKE_UTURN: 13, TRY_MAKE_UTURN: 13,
   ENTER_MOTORWAY: 17, ENTER_FREEWAY: 17, ENTER_HIGHWAY: 17, TAKE_EXIT: 20, MOTORWAY_EXIT_RIGHT: 20, MOTORWAY_EXIT_LEFT: 21,
@@ -65,12 +65,13 @@ function params(heading) {
 
 export const MAX_AVOID_AREAS = 10; // limite TomTom
 
-/** Calcule jusqu'à 3 itinéraires camion. exclude = anneaux de polygones (rues interdites à éviter). */
-export async function tomtomRoutes(from, to, { heading = null, alternates = 2, exclude = null } = {}) {
+/** Calcule jusqu'à 3 itinéraires camion. exclude = anneaux de polygones (rues interdites à éviter) ; via = étapes [{lon, lat}]. */
+export async function tomtomRoutes(from, to, { heading = null, alternates = 2, exclude = null, via = null } = {}) {
   if (ttRouting.blocked()) { const e = new Error("TomTom : " + ttRouting.reason); e.status = 429; throw e; }
   const p = params(heading);
   if (alternates) p.set("maxAlternatives", String(alternates));
-  const url = `https://api.tomtom.com/routing/1/calculateRoute/${from.lat},${from.lon}:${to.lat},${to.lon}/json?${p}`;
+  const locs = [from, ...(via || []), to].map((q) => `${(+q.lat).toFixed(6)},${(+q.lon).toFixed(6)}`).join(":");
+  const url = `https://api.tomtom.com/routing/1/calculateRoute/${locs}/json?${p}`;
   let opts = {};
   if (exclude && exclude.length) {
     // TomTom : zones à éviter = rectangles (10 max) ; les premiers anneaux sont les plus importants (voir verify.js)
@@ -129,7 +130,8 @@ export function parseRoute(r) {
   const ins = pruneInstructions(r.guidance?.instructions || []);
   const maneuvers = ins.map((x, i) => {
     const next = ins[i + 1];
-    const arrival = /^ARRIVE|^WAYPOINT/.test(x.maneuver);
+    const waypoint = /^WAYPOINT/.test(x.maneuver);
+    const arrival = /^ARRIVE/.test(x.maneuver) || waypoint;
     const gap = next ? next.routeOffsetInMeters - x.routeOffsetInMeters : 0;
     const msg = fixFr(x.message);
     // message combiné (« … puis tournez à gauche ») seulement si la manœuvre suivante est vraiment proche
@@ -139,9 +141,10 @@ export function parseRoute(r) {
       type: TYPE[x.maneuver] ?? 8,
       idx: Math.min(x.pointIndex, coords.length - 1),
       instruction: msg,
-      passive: passiveIns(x),
+      passive: waypoint ? false : passiveIns(x),
+      ...(waypoint ? { waypoint: true } : {}),
       verbal_pre_transition_instruction: combined || msg,
-      verbal_transition_alert_instruction: arrival ? `Vous arriverez à destination${side}.` : msg,
+      verbal_transition_alert_instruction: waypoint ? "Vous arriverez à votre étape." : arrival ? `Vous arriverez à destination${side}.` : msg,
       verbal_succinct_transition_instruction: arrival ? msg : succinct(x),
       verbal_post_transition_instruction: !arrival && gap > 3000 ? `Continuez sur ${spokenDist(gap)}.` : undefined,
       exit: x.roundaboutExitNumber || undefined,

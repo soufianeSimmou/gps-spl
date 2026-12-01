@@ -1,6 +1,6 @@
 import { $, esc, toast, dist, bearing, pointAlong, fmtDist, fmtDur, fmtClock, clamp, smoothLine } from "./util.js";
 import { vehicle, chipText, initVehiclePanel, vehicleSummary, routeSummary } from "./vehicle.js";
-import { getRoutes, maneuverSvg } from "./route.js";
+import { getRoutes, maneuverSvg, labelWaypoints } from "./route.js";
 import { ttTraffic } from "./tomtom.js";
 import { Navigator, voice } from "./nav.js";
 import { initSearch, reverse } from "./search.js";
@@ -16,8 +16,9 @@ import { prefs } from "./ui-prefs.js";
 import { renderBanner, currentRoadHtml } from "./ui-nav.js";
 import { routeCardsHtml, routeMiniText, loadingHtml, RouteBubbles } from "./ui-routes.js";
 import { dismissable, collapsible } from "./ui-sheet.js";
+import { initBreaks } from "./ui-breaks.js";
 
-const APP_VERSION = 11;
+const APP_VERSION = 12;
 paintIcons();
 
 /* ================= état ================= */
@@ -29,6 +30,8 @@ let routes = [], sel = 0;
 let nav = null, navRoute = null, follow = true;
 let sim = null, rerouting = false, lastReroute = 0;
 let startIsGuess = false;
+let vias = [];                // étapes intermédiaires (arrêt choisi pour la pause) : {name, sub, lon, lat, done}
+const activeVias = () => vias.filter((v) => !v.done);
 
 /* ================= carte ================= */
 const autoTheme = () => { const h = new Date().getHours(); return h >= 20 || h < 7 ? "night" : "day"; };
@@ -48,6 +51,15 @@ map.once("load", () => document.querySelector(".maplibregl-ctrl-attrib")?.classL
 
 const restr = new RestrictionLayer(map, $("fabRestr"));
 const traffic = new TrafficLayer(map, $("fabTraffic"), () => theme);
+// pauses obligatoires et fin de journée : zone d'arrêt, choix d'aires, compteur de conduite
+const brk = initBreaks({
+  map, voice,
+  getSpeed: () => myPos?.speed || 0,
+  getVias: activeVias,
+  onFocus: focusPlace,
+  onAddStop: addVia,
+  onRemoveVia: removeVia,
+});
 let routeData = { type: "FeatureCollection", features: [] };
 let jamData = { type: "FeatureCollection", features: [] };
 
@@ -63,6 +75,7 @@ map.on("style.load", () => {
       "line-width": routeWidth() } }, "route-arrows");
   traffic.addLayers("route-alt");
   restr.addLayers();
+  brk.addLayers(); // zone d'arrêt sous le trait de l'itinéraire (à refaire après chaque changement jour / nuit)
 });
 map.on("click", "route-alt", (e) => { if (mode === "preview") selectRoute(+e.features[0].properties.i); });
 
@@ -141,11 +154,13 @@ sideLayout.addEventListener?.("change", () => { updateSheetH(); if (mode === "na
 new ResizeObserver(() => document.documentElement.style.setProperty("--banner-h", $("banner").offsetHeight + "px")).observe($("banner"));
 
 // feuille repliable : aperçu (glisser vers le bas = plus de carte) et navigation (options masquées)
+let keepView = false; // repli de la feuille demandé pour montrer un lieu : ne pas recadrer sur l'itinéraire
 const navSheet = collapsible(sheet, [$("sheetGrab"), $("navSum"), $("pvHead")], {
   enabled: () => mode === "nav" || (mode === "preview" && routes.length > 0),
   onChange: (c) => {
     $("navMore").setAttribute("aria-label", c ? "Plus d'options" : "Masquer les options");
-    if (mode === "preview") { updateSheetH(); setTimeout(() => fitRoute(routes[sel], routes), 60); }
+    if (mode === "preview") { updateSheetH(); if (!keepView) setTimeout(() => fitRoute(routes[sel], routes), 60); }
+    keepView = false;
   },
 });
 $("navMore").onclick = () => navSheet.setCollapsed(!navSheet.collapsed);
@@ -181,6 +196,7 @@ function refreshChip() { $("vehChip").innerHTML = chipText(); }
 refreshChip();
 $("vehChip").onclick = () => openMenu("vehicle");
 $("btnMenu").onclick = () => openMenu("main");
+$("menuDrive").onclick = () => { closeMenu(); brk.ask("edit"); };
 
 /* ---- accueil : « Où va-t-on ? » + favoris en un appui ---- */
 const quick = [];
@@ -245,6 +261,7 @@ function renderMenuMain() {
   $("sumDisplay").textContent = [tm === "auto" ? "Thème auto" : tm === "night" ? "Nuit" : "Jour", prefs.get("view") === "2d" ? "2D" : "3D",
     traffic.on ? "trafic" : "", restr.on ? "restrictions" : ""].filter(Boolean).join(" · ");
   $("sumAbout").textContent = `Version ${APP_VERSION} · diagnostic`;
+  $("sumDrive").textContent = brk.summary(brk.clock);
 }
 function openMenu(page = "main") {
   renderMenuMain();
@@ -385,6 +402,7 @@ function diagRows() {
     ["Couche trafic", map.getLayer("traffic-flow") ? "présente" : "absente"],
     ["Routes trafic visibles", String(map.getLayer("traffic-flow") ? map.queryRenderedFeatures({ layers: ["traffic-flow"] }).length : 0)],
     ["Position", myPos ? `ok (±${Math.round(myPos.acc || 0)} m)` : "aucune"],
+    ["Pauses", brk.diag()],
     ["Dernière erreur", diag.errors.at(-1) || "aucune"],
   ];
 }
@@ -448,6 +466,7 @@ async function initLocation() {
 
 let firstFix = true;
 function handlePos(p) {
+  if (!sim) brk.tick(p); // temps de conduite : décompté quand le camion roule (pas en simulation)
   // cap : GPS si on roule, sinon calculé depuis le dernier déplacement
   if (p.heading != null && !Number.isNaN(p.heading) && (p.speed || 0) > 1.5) heading = p.heading;
   else if (lastMovePos && dist([lastMovePos.lon, lastMovePos.lat], [p.lon, p.lat]) > 8) heading = bearing([lastMovePos.lon, lastMovePos.lat], [p.lon, p.lat]);
@@ -495,8 +514,40 @@ async function goHerePopup(ll) {
 function setDestination(place) {
   if (mode === "nav" || mode === "arrived") stopNav(true);
   dest = place;
+  vias = [];
   destMarker.setLngLat([place.lon, place.lat]).addTo(map);
   computeRoutes();
+}
+
+/* ---- étape (arrêt pour la pause) ---- */
+function addVia(place) {
+  vias = [{ ...place, done: false }]; // une seule étape de pause à la fois
+  toast(`Étape ajoutée : ${place.name}`);
+  if (mode === "nav" && dest) reroute(true);
+  else if (mode === "preview" && dest) computeRoutes();
+}
+function removeVia() {
+  vias = [];
+  toast("Étape retirée");
+  if (mode === "nav" && dest) reroute(true);
+  else if (mode === "preview" && dest) computeRoutes();
+}
+/** centre la carte sur un lieu (choix d'arrêt) ; en navigation, la carte ne suit plus le camion jusqu'à « Recentrer » */
+function focusPlace(lon, lat) {
+  if (mode === "nav") {
+    follow = false; $("recenter").hidden = false;
+    map.easeTo({ center: [lon, lat], zoom: 14.5, duration: 800 });
+  } else {
+    // aperçu : on replie la feuille pour laisser la place à la carte et à la fiche du lieu
+    if (mode === "preview" && !navSheet.collapsed) { keepView = true; navSheet.setCollapsed(true); }
+    map.easeTo({ center: [lon, lat], zoom: 14.5, bearing: 0, pitch: 0, padding: mapPad(), duration: 800 });
+  }
+}
+/** calcule les itinéraires en passant par les étapes, et les nomme pour le guidage */
+async function routesVia(from, to, opts, via = activeVias()) {
+  const rs = await getRoutes(from, to, { ...opts, via });
+  for (const r of rs) { labelWaypoints(r, via); r.vias = via; }
+  return rs;
 }
 
 let routeReq = 0, lastFrom = null;
@@ -510,7 +561,7 @@ async function computeRoutes() {
   setMode("preview");
   renderLoading();
   try {
-    const rs = await getRoutes(from, dest, { heading: (myPos?.speed || 0) > 2 ? heading : null });
+    const rs = await routesVia(from, dest, { heading: (myPos?.speed || 0) > 2 ? heading : null });
     if (my !== routeReq || mode !== "preview") return;
     routes = rs;
     sel = 0;
@@ -528,10 +579,10 @@ const checks = new WeakMap(); // itinéraire -> {status, avoided, remaining, exc
 let navExclusions = [];       // rues à éviter pour les recalculs en cours de navigation
 function checkRoute(r) {
   if (!r || checks.has(r)) return;
-  const from = lastFrom, to = dest;
+  const from = lastFrom, to = dest, via = r.vias || activeVias();
   checks.set(r, { status: "pending" });
   const deadline = new Promise((_, rej) => setTimeout(() => rej(new Error("délai dépassé")), 60000));
-  Promise.race([verifyAndFix(r, async (ex) => (await getRoutes(from, to, { alternates: 0, exclude: ex }))[0]), deadline])
+  Promise.race([verifyAndFix(r, async (ex) => (await routesVia(from, to, { alternates: 0, exclude: ex }, via))[0]), deadline])
     .then(async (res) => {
       if (dest !== to) return;
       const st = { status: res.avoided.length ? "fixed" : res.remaining.length ? "warn" : "ok", avoided: res.avoided, remaining: res.remaining, exclusions: res.exclusions, allowed: res.allowed || [] };
@@ -539,7 +590,7 @@ function checkRoute(r) {
       if (res.exclusions.length) navExclusions = res.exclusions;
       if (mode === "nav" && navRoute === r && res.avoided.length && myPos) {
         // en route : on recalcule depuis la position actuelle en évitant les rues trouvées
-        const nr = (await getRoutes(myPos, dest, { heading, alternates: 0, exclude: navExclusions }))[0];
+        const nr = (await routesVia(myPos, dest, { heading, alternates: 0, exclude: navExclusions }))[0];
         if (mode !== "nav" || navRoute !== r) return;
         if (nr.exclusionsIgnored) { // aucun moteur ne sait l'éviter depuis ici : on garde le trajet et on prévient
           toast("Attention : " + res.avoided.map((a) => `${a.name} (${a.reason})`).slice(0, 2).join(", ") + " – impossible à éviter d'ici", 6000);
@@ -621,6 +672,7 @@ function renderLoading() {
   $("pvCheck").hidden = true;
   $("pvWarn").hidden = true;
   $("btnGo").disabled = $("btnSim").disabled = $("btnSteps").disabled = true;
+  brk.setRoute(null);
   updateSheetH();
 }
 function renderPreview(error) {
@@ -654,6 +706,7 @@ function renderPreview(error) {
   $("pvWarn").innerHTML = warn.join("<br>") + (error ? `<button class="retry" data-reroute>${I.refresh}Réessayer</button>` : "");
   $("pvWarn").classList.toggle("err", !!error);
   $("btnGo").disabled = $("btnSim").disabled = $("btnSteps").disabled = !!error;
+  brk.setRoute(error ? null : routes[sel]); // zone de pause et choix d'arrêt de l'itinéraire choisi
   updateSheetH();
 }
 $("pvRoutes").addEventListener("click", (e) => { const c = e.target.closest("[data-i]"); if (c) selectRoute(+c.dataset.i); });
@@ -680,7 +733,8 @@ $("pvWarn").addEventListener("click", (e) => { if (e.target.closest("[data-rerou
 
 function clearRoute() {
   routeReq++;
-  routes = []; dest = null; drawRoutes([], 0); destMarker.remove(); bubbles.clear();
+  routes = []; dest = null; vias = []; drawRoutes([], 0); destMarker.remove(); bubbles.clear();
+  brk.clear();
   setMode("browse");
 }
 
@@ -722,6 +776,7 @@ function startNav(simulate) {
   setMode("nav");
   keepAwake(true);
   muteLabel();
+  brk.navStart(navRoute, simulate);
   const first = navRoute.maneuvers[0], m1 = navRoute.maneuvers[1] || first;
   renderBanner({ man: m1, next: navRoute.maneuvers[2], dMan: navRoute.cum[m1.idx] || 0, offRoute: false }, {});
   voice.say(first.verbal_pre_transition_instruction || first.instruction); // débloque aussi la voix sur iPhone
@@ -729,8 +784,9 @@ function startNav(simulate) {
   else if (myPos) navUpdate(myPos);
   else toast("En attente du signal GPS…");
 }
-$("btnGo").onclick = () => startNav(false);
-$("btnSim").onclick = () => startNav(true);
+// avant chaque départ : temps de conduite restant (1 appui si rien n'a changé)
+$("btnGo").onclick = () => brk.ask("go", () => startNav(false));
+$("btnSim").onclick = () => brk.ask("sim", () => startNav(true));
 
 /** Arrête le guidage. keepDest : une nouvelle destination va être calculée juste après. */
 function stopNav(keepDest) {
@@ -738,6 +794,7 @@ function stopNav(keepDest) {
   stopSim();
   clearTimeout(arrivalTimer);
   nav = null; navRoute = null; lastState = null;
+  brk.navStop();
   keepAwake(false);
   if (!keepDest) speechSynthesis?.cancel();
   document.body.classList.remove("offroute");
@@ -778,6 +835,14 @@ let lastState = null, arrivedAt = 0, arrivalTimer = null, navStart = null;
 function navUpdate(p) {
   const st = nav.update(p);
   lastState = st;
+  // étape atteinte (dépassée sur le tracé ou à moins de 120 m) : elle n'est plus imposée aux recalculs
+  let wi = 0;
+  for (const m of navRoute.maneuvers) {
+    if (!m.waypoint) continue;
+    const v = navRoute.vias?.[wi++];
+    if (v && !v.done && (navRoute.cum[m.idx] < st.along - 30 || dist([p.lon, p.lat], [v.lon, v.lat]) < 120)) { v.done = true; toast(`Étape atteinte : ${v.name}`, 3500); }
+  }
+  brk.navUpdate(navRoute, st);
   const onRoute = st.offDist < 30;
   const pos = onRoute ? onSmooth(st.snapped) : [p.lon, p.lat];
   const hd = onRoute ? st.heading : heading ?? st.heading;
@@ -812,14 +877,15 @@ function navCamera(pos, hd, speed, force) {
   map.easeTo({ center: pos, bearing: hd ?? map.getBearing(), pitch: flat ? 0 : 55, zoom, duration: 950, easing: (t) => t, padding });
 }
 
-async function reroute() {
-  if (rerouting || Date.now() - lastReroute < 8000 || !dest) return;
+/** force : recalcul demandé (étape ajoutée ou retirée), sans attendre le délai entre deux recalculs */
+async function reroute(force = false) {
+  if (rerouting || (!force && Date.now() - lastReroute < 8000) || !dest || !myPos) return;
   rerouting = true; lastReroute = Date.now();
   const forNav = nav;
   voice.say("Recalcul de l'itinéraire.");
   if (lastState) renderBanner(lastState, { rerouting: true });
   try {
-    const rs = await getRoutes(myPos, dest, { heading, alternates: 0, exclude: navExclusions });
+    const rs = await routesVia(myPos, dest, { heading, alternates: 0, exclude: navExclusions });
     if (mode !== "nav" || nav !== forNav) return;
     navRoute = rs[0]; nav = new Navigator(navRoute);
     routes = [navRoute]; drawRoutes(routes, 0);
@@ -837,6 +903,7 @@ function showArrival() {
   stopSim();
   routeReq++;
   nav = null; navRoute = null; lastState = null;
+  brk.navStop(); brk.clear(); vias = [];
   keepAwake(false);
   document.body.classList.remove("offroute");
   routes = []; drawRoutes([], 0);
@@ -861,12 +928,14 @@ function startSim() {
   document.body.classList.add("simulating");
   sim.t = setInterval(() => {
     const r = nav?.r; if (!r) return stopSim();
+    if (sim.r !== r) { sim.r = r; sim.d = 0; } // nouvel itinéraire (étape ajoutée) : il part de la position actuelle
     const ms = r.maneuvers;
     let k = 0;
     while (k + 1 < ms.length && r.cum[ms[k + 1].idx] <= sim.d) k++;
     const m = ms[k];
     const speed = clamp(m.time ? (m.length * 1000) / m.time : 13, 3, 25);
     sim.d = Math.min(r.length, sim.d + speed * sim.mult);
+    brk.simTick(sim.mult); // temps de conduite simulé : 1 s réelle = mult secondes de route
     const a = pointAlong(r.coords, r.cum, sim.d);
     const b = pointAlong(r.coords, r.cum, sim.d + 15);
     handlePos({ lon: a.p[0], lat: a.p[1], acc: 5, speed, heading: bearing(a.p, b.p) });
@@ -905,8 +974,9 @@ if ("serviceWorker" in navigator) {
     reloading = true; location.reload();
   });
   navigator.serviceWorker.register("./sw.js").then((reg) => {
-    reg.update();
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update(); });
+    // update() échoue (InvalidStateError) pendant la toute première installation : sans conséquence
+    reg.update().catch(() => {});
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); });
   }).catch(() => {});
 }
 
@@ -918,4 +988,4 @@ document.addEventListener("keydown", (e) => {
 });
 
 // accès console pour les tests
-window.__gps = { map, restr, get state() { return { mode, myPos, routes, nav }; }, setDestination, handlePos };
+window.__gps = { map, restr, brk, get state() { return { mode, myPos, routes, nav, navRoute, vias }; }, setDestination, handlePos };

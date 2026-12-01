@@ -1,6 +1,7 @@
 import { nearestOnSeg, pointAlong, bearing, clamp, spokenDist, dist, speakable } from "./util.js";
 
-const isArrival = (m) => m.type === 4 || m.type === 5 || m.type === 6;
+// étape intermédiaire (arrêt pour la pause) : annoncée comme une manœuvre, ce n'est pas l'arrivée
+const isArrival = (m) => (m.type === 4 || m.type === 5 || m.type === 6) && !m.waypoint;
 const lcFirst = (s) => (s && /^[A-ZÀ-Ý][a-zà-ÿ]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s || "");
 // manœuvres sans action du conducteur (départ, « continuez sur », « rejoignez ») : une seule annonce, au passage
 const VALHALLA_PASSIVE = new Set([1, 2, 3, 7, 8, 25]);

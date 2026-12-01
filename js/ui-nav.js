@@ -5,7 +5,7 @@ import { I } from "./ui-icons.js";
 
 const ORD = { premier: 1, premiere: 1, "première": 1, "1re": 1, "1ère": 1, "deuxième": 2, second: 2, seconde: 2, "troisième": 3, "quatrième": 4, "cinquième": 5, "sixième": 6, "septième": 7, "huitième": 8 };
 const REF = /^(?:A|N|D|E|M|RN|RD|C|R|B)\s?\d{1,4}[a-z]?$/i;
-const isArrival = (m) => m && (m.type === 4 || m.type === 5 || m.type === 6);
+const isArrival = (m) => m && (m.type === 4 || m.type === 5 || m.type === 6) && !m.waypoint;
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 /**
@@ -16,6 +16,12 @@ const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 export function parseManeuver(m) {
   const out = { action: "", street: "", refs: [], toward: "", exit: "", rbExit: 0, side: "" };
   if (!m) return out;
+  if (m.waypoint) { // étape intermédiaire (arrêt pour la pause)
+    out.side = m.type === 5 ? "droite" : m.type === 6 ? "gauche" : "";
+    out.action = "Étape" + (out.side ? ` sur ta ${out.side}` : "");
+    out.street = m.viaName || "";
+    return out;
+  }
   let text = String(m.instruction || "").trim();
   if (isArrival(m)) {
     const side = m.type === 5 ? "droite" : m.type === 6 ? "gauche" : (text.match(/sur (?:votre|ta) (gauche|droite)/i) || [])[1] || "";
@@ -90,7 +96,7 @@ export function renderBanner(st, ctx = {}) {
   }
   const m = st.man, p = parseManeuver(m);
   const arrival = isArrival(m);
-  ban.dataset.state = arrival ? "arrive" : st.dMan < 150 ? "now" : "";
+  ban.dataset.state = arrival || m.waypoint ? "arrive" : st.dMan < 150 ? "now" : "";
   $("bIcon").innerHTML = iconHtml(m, p);
   $("bDist").innerHTML = distHtml(st.dMan);
   $("bAction").textContent = p.action || m.instruction || "";

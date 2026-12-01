@@ -47,6 +47,7 @@
   <button id="fabLocate" class="fab locate" aria-label="Ma position" title="Ma position"><span data-ico="locate"></span></button>
 </div>
 <div id="speed" hidden><b id="speedVal">0</b><span>km/h</span></div>
+<button id="breakPill" class="bpill" hidden></button>
 <div id="roadName" hidden></div>
 <button id="recenter" class="pill" hidden><span data-ico="locate"></span>Recentrer</button>
 
@@ -72,6 +73,7 @@
     <div id="pvBody">
       <div id="pvRoutes"></div>
       <div id="pvCheck" class="check" hidden></div>
+      <div id="pvBreak" class="pvbreak" hidden></div>
       <div id="pvWarn" class="warn" hidden></div>
     </div>
     <div class="actions">
@@ -137,6 +139,7 @@
       <div class="pbody">
         <button class="mrow" data-go="vehicle"><span class="mico" data-ico="truck"></span><span class="mtxt"><b>Mon véhicule</b><small id="sumVehicle"></small></span><span class="mchev" data-ico="chevron"></span></button>
         <button class="mrow" data-go="route"><span class="mico" data-ico="route"></span><span class="mtxt"><b>Itinéraire</b><small id="sumRoute"></small></span><span class="mchev" data-ico="chevron"></span></button>
+        <button class="mrow" id="menuDrive"><span class="mico" data-ico="cup"></span><span class="mtxt"><b>Temps de conduite</b><small id="sumDrive"></small></span><span class="mchev" data-ico="chevron"></span></button>
         <button class="mrow" data-go="favs"><span class="mico" data-ico="star"></span><span class="mtxt"><b>Favoris</b><small id="sumFavs"></small></span><span class="mchev" data-ico="chevron"></span></button>
         <button class="mrow" data-go="voice"><span class="mico" data-ico="voice" id="voiceIco"></span><span class="mtxt"><b>Voix</b><small id="sumVoice"></small></span><span class="mchev" data-ico="chevron"></span></button>
         <button class="mrow" data-go="display"><span class="mico" data-ico="mapIco"></span><span class="mtxt"><b>Affichage</b><small id="sumDisplay"></small></span><span class="mchev" data-ico="chevron"></span></button>
@@ -238,7 +241,8 @@
           <div><b>GPS SPL</b><div class="muted" id="appVersion"></div></div>
         </div>
         <p class="ptext">Itinéraires calculés pour ton gabarit (hauteur, poids, largeur, longueur, ADR) puis vérifiés avec les panneaux poids lourds connus dans OpenStreetMap. <b>La signalisation routière prime toujours.</b></p>
-        <p class="ptext muted">Sources : TomTom (trafic, itinéraire camion), OpenStreetMap et Valhalla, Base Adresse Nationale, Photon.</p>
+        <p class="ptext muted">Sources : TomTom (trafic, itinéraire camion, aires le long du trajet), OpenStreetMap et Valhalla, Base Adresse Nationale, Photon, Bison Futé (aires de stationnement poids lourds, licence ouverte Étalab 2.0).</p>
+        <p class="ptext muted">Pauses : le compteur de conduite aide à planifier, le chronotachygraphe reste la référence légale.</p>
         <div class="glabel">Diagnostic</div>
         <div class="diag" id="diag"></div>
         <button id="diagCopy" class="secondary wide"><span data-ico="copy"></span>Copier le diagnostic</button>
@@ -270,6 +274,43 @@
     <div class="grab" aria-hidden="true"></div>
     <div class="mhead"><h2>Étapes</h2><button class="iconbtn" data-close aria-label="Fermer"><span data-ico="close"></span></button></div>
     <div id="stepsList"></div>
+  </div>
+</div>
+
+<!-- ============ Temps de conduite (avant chaque départ) ============ -->
+<div id="driveDialog" class="modal" hidden>
+  <div class="mcard drive">
+    <div class="grab" aria-hidden="true"></div>
+    <div class="mhead"><h2 id="ddTitle">Avant de partir</h2><button class="iconbtn" data-close aria-label="Fermer"><span data-ico="close"></span></button></div>
+    <div id="ddNotice" class="ddnotice" hidden></div>
+    <div class="ddlabel"><span data-ico="cup"></span>Conduite avant ta pause de 45 min</div>
+    <div id="ddBreak" class="tchips" role="radiogroup" aria-label="Conduite avant la pause"></div>
+    <div id="ddBExact" class="texact" hidden>
+      <label><input id="ddBH" inputmode="numeric" maxlength="1" aria-label="Heures avant la pause"><span>h</span></label>
+      <label><input id="ddBM" inputmode="numeric" maxlength="2" aria-label="Minutes avant la pause"><span>min</span></label>
+      <small id="ddBMax" hidden>4 h 30 au maximum</small>
+    </div>
+    <div class="ddlabel day"><span data-ico="bed"></span>Conduite avant la fin de journée <small>facultatif</small></div>
+    <div id="ddDay" class="tchips day" role="radiogroup" aria-label="Conduite avant la fin de journée"></div>
+    <div id="ddDExact" class="texact" hidden>
+      <label><input id="ddDH" inputmode="numeric" maxlength="2" aria-label="Heures avant la fin de journée"><span>h</span></label>
+      <label><input id="ddDM" inputmode="numeric" maxlength="2" aria-label="Minutes avant la fin de journée"><span>min</span></label>
+      <small id="ddDMax" hidden>10 h au maximum</small>
+    </div>
+    <div class="ddresets"><button id="ddPause" class="secondary"><span data-ico="refresh"></span>J'ai fait ma pause</button><button id="ddNewDay" class="secondary"><span data-ico="sun"></span>Nouvelle journée</button></div>
+    <button id="ddGo" class="primary wide">Démarrer</button>
+    <div class="hint center">Le compteur avance tout seul quand tu roules. Il t'aide à planifier, le chronotachygraphe reste la référence.</div>
+  </div>
+</div>
+
+<!-- ============ Choix d'arrêt (pause / fin de journée) ============ -->
+<div id="stopsPanel" class="modal" hidden>
+  <div class="mcard stops">
+    <div class="grab" aria-hidden="true"></div>
+    <div class="mhead"><h2 id="spTitle">Où faire ta pause</h2><button class="iconbtn" data-close aria-label="Fermer"><span data-ico="close"></span></button></div>
+    <div id="spTabs" class="seg" role="tablist" hidden></div>
+    <div id="spBody"></div>
+    <div class="hint center">Aide à la planification : le chronotachygraphe reste la référence légale. Places PL : Bison Futé (données ouvertes), OpenStreetMap, TomTom. Disponibilité en temps réel inconnue.</div>
   </div>
 </div>
 

@@ -1,8 +1,8 @@
 // Cache de l'application (pas des cartes ni des itinéraires, qui viennent toujours d'internet).
 // Augmente VERSION à chaque mise à jour du code.
-const VERSION = "gpsspl-v11";
+const VERSION = "gpsspl-v12";
 const FILES = ["./", "./index.html", "./style.css", "./manifest.webmanifest",
-  "./js/main.js", "./js/util.js", "./js/vehicle.js", "./js/route.js", "./js/nav.js", "./js/search.js", "./js/restrictions.js", "./js/mapstyle.js", "./js/verify.js", "./js/tomtom.js", "./js/traffic.js", "./js/config.js", "./js/mapicons.js", "./js/mapstreet.js", "./js/ui-favs.js", "./js/ui-icons.js", "./js/ui-nav.js", "./js/ui-prefs.js", "./js/ui-routes.js", "./js/ui-sheet.js",
+  "./js/main.js", "./js/util.js", "./js/vehicle.js", "./js/route.js", "./js/nav.js", "./js/search.js", "./js/restrictions.js", "./js/mapstyle.js", "./js/verify.js", "./js/tomtom.js", "./js/traffic.js", "./js/config.js", "./js/mapicons.js", "./js/mapstreet.js", "./js/ui-favs.js", "./js/ui-icons.js", "./js/ui-nav.js", "./js/ui-prefs.js", "./js/ui-routes.js", "./js/ui-sheet.js", "./js/breaks.js", "./js/ui-breaks.js", "./data/aires-pl.json",
   "./fonts/Nunito-600.woff2", "./fonts/Nunito-700.woff2", "./fonts/Nunito-800.woff2", "./fonts/Nunito-900.woff2",
   "./icons/icon-180.png", "./icons/icon-192.png", "./icons/icon-512.png"];
 

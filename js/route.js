@@ -14,11 +14,13 @@ export const NO_NETWORK = "Pas de connexion réseau : itinéraire impossible à 
  * Calcule un itinéraire poids lourd.
  * from/to : {lon, lat}; heading : cap actuel (pour éviter un demi-tour au recalcul);
  * exclude : polygones à éviter (rues interdites détectées par la double vérification)
+ * via : étapes intermédiaires [{lon, lat}] (arrêt pour la pause) ; pas d'alternatives dans ce cas
  * Moteur principal : TomTom (données PL plus complètes + trafic temps réel).
  * Secours automatique : Valhalla / OpenStreetMap si TomTom est indisponible (quota, réseau, panne).
  */
 export async function getRoutes(from, to, opts = {}) {
   if (offline()) throw new Error(NO_NETWORK); // tunnel, zone blanche : on n'attend pas 50 s pour rien
+  if (opts.via && opts.via.length) opts = { ...opts, alternates: 0 }; // aucun des deux moteurs ne propose d'alternative avec étapes
   if (vehicle.engine !== "osm" && tomtomKey()) {
     let rs;
     try { rs = await tomtomRoutes(from, to, opts); }
@@ -81,7 +83,7 @@ export function crossesAreas(coords, rings) {
   return false;
 }
 
-async function valhallaRoutes(from, to, { heading = null, alternates = 2, exclude = null } = {}) {
+async function valhallaRoutes(from, to, { heading = null, alternates = 2, exclude = null, via = null } = {}) {
   const start = { lat: from.lat, lon: from.lon, type: "break" };
   if (heading != null) { start.heading = Math.round(heading); start.heading_tolerance = 60; }
   const truck = {
@@ -93,7 +95,8 @@ async function valhallaRoutes(from, to, { heading = null, alternates = 2, exclud
   };
   const body = (strictDest) => ({
     // destination : ne pas se caler sur une rue interdite au véhicule (sinon on la parcourt sans contrôle)
-    locations: [start, { lat: to.lat, lon: to.lon, type: "break", ...(strictDest ? { search_filter: { exclude_restricted: true } } : {}) }],
+    locations: [start, ...(via || []).map((v) => ({ lat: v.lat, lon: v.lon, type: "break" })),
+      { lat: to.lat, lon: to.lon, type: "break", ...(strictDest ? { search_filter: { exclude_restricted: true } } : {}) }],
     costing: "truck",
     costing_options: { truck },
     language: "fr-FR", units: "kilometers",
@@ -133,12 +136,14 @@ async function valhallaRoutes(from, to, { heading = null, alternates = 2, exclud
 function parseTrip(trip) {
   const coords = [];
   const maneuvers = [];
-  for (const leg of trip.legs) {
+  trip.legs.forEach((leg, li) => {
     const off = coords.length ? coords.length - 1 : 0;
     const pts = decode6(leg.shape);
     coords.push(...(coords.length ? pts.slice(1) : pts));
-    for (const m of leg.maneuvers) maneuvers.push({ ...m, idx: m.begin_shape_index + off });
-  }
+    const last = leg.maneuvers.length - 1;
+    // fin d'une étape intermédiaire : « destination » de la jambe, ce n'est pas l'arrivée
+    for (const [j, m] of leg.maneuvers.entries()) maneuvers.push({ ...m, idx: m.begin_shape_index + off, ...(j === last && li < trip.legs.length - 1 ? { waypoint: true } : {}) });
+  });
   const cum = cumulative(coords);
   const s = trip.summary;
   return {
@@ -148,6 +153,25 @@ function parseTrip(trip) {
     hasToll: !!s.has_toll, hasHighway: !!s.has_highway, hasFerry: !!s.has_ferry,
     bbox: [s.min_lon, s.min_lat, s.max_lon, s.max_lat],
   };
+}
+
+/**
+ * Nomme les étapes intermédiaires d'un itinéraire (manœuvres waypoint) pour le bandeau et la voix.
+ * vias : [{name}] dans l'ordre du trajet.
+ */
+export function labelWaypoints(r, vias = []) {
+  let k = 0;
+  for (const m of r.maneuvers) {
+    if (!m.waypoint) continue;
+    const name = vias[k++]?.name || "";
+    const side = m.type === 5 ? ", sur la droite" : m.type === 6 ? ", sur la gauche" : "";
+    m.viaName = name;
+    m.instruction = name ? `Étape : ${name}` : "Étape";
+    m.verbal_pre_transition_instruction = m.verbal_transition_alert_instruction = `votre étape${name ? ", " + name : ""}${side}.`;
+    m.verbal_succinct_transition_instruction = `Vous êtes à votre étape${side}.`;
+    m.verbal_post_transition_instruction = undefined;
+  }
+  return r;
 }
 
 /* ---- icônes de manœuvre ---- */
