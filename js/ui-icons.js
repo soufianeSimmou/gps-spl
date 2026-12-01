@@ -46,6 +46,8 @@ export const I = {
   bed: s(`<path d="M2.8 19V6.5M2.8 15.5h18.4V19"/><path d="M21.2 15.5v-3.3a2.7 2.7 0 0 0-2.7-2.7H10.6v6"/><circle cx="6.6" cy="11.6" r="1.9"/>`),
   fuel: s(`<path d="M4.8 20.5V5.6A1.6 1.6 0 0 1 6.4 4h6.2a1.6 1.6 0 0 1 1.6 1.6v14.9M3.4 20.5h12.2M7.4 8.2h4.4"/><path d="M14.2 11.2h1.6a1.6 1.6 0 0 1 1.6 1.6v3.8a1.5 1.5 0 0 0 3 0V9l-2.3-2.4"/>`),
   parking: s(`<rect x="4" y="4" width="16" height="16" rx="4.5"/><path d="M10 16.5v-9h2.7a2.6 2.6 0 0 1 0 5.2H10"/>`),
+  // sortie d'autoroute : chaussée + bretelle qui s'échappe à droite
+  exit: s(`<path d="M8 21V11.5C8 8 9.5 6 12.5 4.6"/><path d="M12.5 4.6L10 3.4M12.5 4.6l-.6 2.7"/><path d="M8 21v-4.2c0-2.6 2.2-4.2 5-4.2h5"/><path d="M15.6 10.2L18 12.6l-2.4 2.4"/>`),
 };
 
 /** Remplit tous les éléments [data-ico] de la page avec l'icône correspondante */

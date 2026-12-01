@@ -299,4 +299,56 @@ t("guidage : l'étape est annoncée, l'arrivée n'est déclarée qu'au bout du t
   assert.ok(arrivedAt > r.length - 100, "arrivée à " + arrivedAt);
 });
 
+
+/* ---------- dernière sortie d'autoroute ---------- */
+t("dernière sortie : obligatoire quand plus aucune aire après", () => {
+  const r = straight(111, 25); r.motorways = [[0, r.length]];
+  const prof = B.timeProfile(r);
+  const zone = B.zoneFor(prof, 0, 3600, "pause");                 // limite à 90 km (25 m/s)
+  const j = (km, ref) => ({ id: "jx:" + ref, ref, name: "Ville " + ref, lon: LON, lat: LAT0 + km * 1000 / 111195 });
+  const exits = B.exitsOnRoute(r, [j(40, "10"), j(70, "11"), j(88, "12"), j(100, "13")], 0, r.length);
+  assert.equal(exits.length, 4);
+  // 88 km : moins de 6 min de marge avant la limite (90 km = 3 600 s) -> la dernière utile est la 11 (70 km)
+  const stops = [{ along: 50000, detour: 60, side: "right", lateral: 50, kind: "services" }];
+  const ex = B.lastExit(r, prof, zone, exits, stops);
+  assert.equal(ex.ref, "11"); assert.equal(ex.mandatory, true);
+  // une aire sur la route après la sortie 11 et avant la limite : plus obligatoire
+  const ex2 = B.lastExit(r, prof, zone, exits, [...stops, { along: 80000, detour: 60, side: "right", lateral: 50, kind: "services" }]);
+  assert.equal(ex2.ref, "11"); assert.equal(ex2.mandatory, false);
+});
+t("dernière sortie : rien si la limite n'est pas sur autoroute", () => {
+  const r = straight(111, 25); r.motorways = [[0, 50000]];
+  const prof = B.timeProfile(r);
+  const zone = B.zoneFor(prof, 0, 3600, "pause");
+  const exits = B.exitsOnRoute(r, [{ id: "jx:1", ref: "1", lon: LON, lat: LAT0 + 40000 / 111195 }], 0, r.length);
+  assert.equal(B.lastExit(r, prof, zone, exits, []), null);
+});
+t("sorties : jonction de l'autre chaussée (40 m) ignorée, doublons fusionnés", () => {
+  const r = straight(50, 25);
+  const off = (km, m) => [LON + m / KX, LAT0 + km * 1000 / 111195];
+  const [a, b] = off(20, 40), [c, d] = off(30, 5), [e, f] = off(30.05, 3);
+  const ex = B.exitsOnRoute(r, [{ id: "x1", ref: "", lon: a, lat: b }, { id: "x2", ref: "", lon: c, lat: d }, { id: "x3", ref: "7", lon: e, lat: f }], 0, r.length);
+  assert.equal(ex.length, 1); assert.equal(ex[0].ref, "7");
+});
+t("lieux près d'une sortie : priorité parking PL / relais, pas la bretelle", () => {
+  const j = { lon: 2, lat: 47 };
+  const at = (m) => [2 + m / KX, 47];
+  const items = [
+    { id: "a", cat: "fuel", lon: at(800)[0], lat: 47 }, { id: "b", cat: "zone", lon: at(1500)[0], lat: 47 },
+    { id: "c", cat: "parking", lon: at(2500)[0], lat: 47 }, { id: "d", cat: "fuel", lon: at(30)[0], lat: 47 },
+    { id: "e", cat: "fuel", lon: at(9000)[0], lat: 47 },
+  ];
+  const got = B.rankNearExit(items, j, 3).map((x) => x.id);
+  assert.deepEqual(got, ["c", "a", "b"]);
+});
+t("entrées d'aires, péages et échangeurs : pas des sorties", () => {
+  const n = (id, tags) => ({ type: "node", id, lat: 47, lon: 2, tags: { highway: "motorway_junction", ...tags } });
+  const got = B.fromJunctions([n(1, { name: "Aire de Beaune-Tailly" }), n(2, {}), n(3, { ref: "24", name: "Beaune" }), n(4, { name: "Échangeur de Beaune" }), n(5, { name: "Nuits-Saint-Georges" })]);
+  assert.deepEqual(got.map((j) => j.id), ["jx:3", "jx:5"]);
+});
+t("libellé de sortie", () => {
+  assert.equal(B.exitLabel({ ref: "24", name: "Beaune" }), "Sortie 24 – Beaune");
+  assert.equal(B.exitLabel({ ref: "", to: "Lyon;Mâcon" }), "Sortie – Lyon");
+});
+
 console.log(`breaks : ${n} cas OK`);

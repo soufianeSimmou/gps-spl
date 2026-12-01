@@ -8,11 +8,18 @@ import { routeWidth } from "./mapstyle.js";
 import {
   DriveClock, BREAK_FULL, DAY_STD, DAY_EXT, ZONE_W, MIN, H, PAUSE_LEN,
   timeProfile, planZones, windowOf, chooseStops, buildCandidates, searchStops, fromBisonFute,
+  searchExits, searchNearExit, exitsOnRoute, lastExit, exitLabel, rankNearExit, exitPlaceLabel, motorwayAt, project,
 } from "./breaks.js";
 
 const COLOR = { pause: "#ff8a1f", day: "#8b5cf6" };
-const BREAK_PRESETS = [4.5, 4, 3.5, 3, 2, 1, 0.5].map((h) => h * H);
+const STEP = 15 * MIN;                                   // réglage par tranches de 15 min
+const BREAK_PRESETS = [BREAK_FULL];                       // raccourci : pause complète
 const DAY_PRESETS = [DAY_STD, DAY_EXT];
+/** arrondi au quart d'heure inférieur (dir < 0) ou supérieur (dir > 0) avant un pas de ±15 min */
+function stepQ(v, dir, min, max) {
+  const q = dir > 0 ? Math.floor(v / STEP + 1e-6) * STEP + STEP : Math.ceil(v / STEP - 1e-6) * STEP - STEP;
+  return Math.max(min, Math.min(max, q));
+}
 const TXT = {
   pause: { title: "Pause 45 min", zone: "Zone de pause", ico: "cup", short: "pause" },
   day: { title: "Fin de journée", zone: "Fin de journée", ico: "bed", short: "journée" },
@@ -59,6 +66,10 @@ class BreaksUI {
     this.zoneData = EMPTY; this.otherData = EMPTY; this.midData = EMPTY;
     this.spoken = new Set(); this.epoch = -1; this.navT0 = 0; this.lastZoneAt = 0;
     this.tab = "pause";
+    this.junctions = new Map();  // sorties d'autoroute connues (OpenStreetMap)
+    this.exSearched = [];        // tronçons déjà cherchés pour les sorties [a0, a1, date, échec]
+    this.nearExit = new Map();   // id sortie -> lieux de secours | "loading" | "err"
+    this.exitMk = [];
     this.bindDialog();
     this.bindPanel();
     $("breakPill").onclick = () => (this.clock.suggest() === "pause" && !this.sim ? this.ask("edit") : this.openPanel());
@@ -79,7 +90,7 @@ class BreaksUI {
   setRoute(r, { along0 = 0 } = {}) {
     if (r && !this.officialP) this.loadOfficial();
     if (r !== this.route) {
-      this.route = r; this.prof = r ? timeProfile(r) : null; this.searched = [];
+      this.route = r; this.prof = r ? timeProfile(r) : null; this.searched = []; this.exSearched = [];
       this.closePopup();
     }
     this.along = along0;
@@ -117,7 +128,39 @@ class BreaksUI {
       const w = windowOf(zone, this.prof, 90 * MIN);
       const cands = buildCandidates(this.route, this.poolNear(w.a0, w.a1), w.a0, w.a1);
       this.res[k] = chooseStops(cands, zone, this.prof);
+      this.res[k].exit = this.exitFor(k, zone, this.res[k]);
     }
+  }
+  /** dernière sortie d'autoroute avant la limite (+ lieux de secours autour, cherchés une fois) */
+  exitFor(k, zone, res) {
+    if (zone.overdue || motorwayAt(this.route, zone.aLimit) === false || !this.junctions.size) return null;
+    const w = windowOf(zone, this.prof, 2 * H);
+    const exits = exitsOnRoute(this.route, [...this.junctions.values()], w.a0, zone.aLimit + 500);
+    const ex = lastExit(this.route, this.prof, zone, exits, [...res.picks, ...res.others]);
+    if (ex && !this.nearExit.has(ex.id)) {
+      this.nearExit.set(ex.id, "loading");
+      const route = this.route;
+      searchNearExit(ex).then((items) => {
+        // pas les aires de l'autoroute elle-même : on cherche à se garer après être sorti
+        const off = items.filter((x) => !((x.cat === "services" || x.cat === "rest") && project(route, [x.lon, x.lat], ex.along - 3000, ex.along + 3000).lateral < 200));
+        this.nearExit.set(ex.id, rankNearExit(off, ex, 3));
+      }).catch(() => this.nearExit.set(ex.id, "err"))
+        .finally(() => { if (this.route === route) { this.draw(); this.renderPreview(); this.renderPanel(); } });
+    }
+    return ex;
+  }
+  /** lieux de secours d'une sortie, sous forme de « lieux » affichables (fiche, étape, vue de la rue) */
+  exitPlaces(ex) {
+    const got = this.nearExit.get(ex?.id);
+    if (!Array.isArray(got)) return got || null;
+    return got.map((x) => ({
+      id: x.id, name: x.name || exitPlaceLabel(x.cat), named: !!x.name, label: exitPlaceLabel(x.cat), kind: x.cat, city: x.city || "",
+      station: x.cat === "fuel" || x.cat === "truckstop" || x.cat === "services", lon: x.lon, lat: x.lat,
+      along: ex.along, lateral: x.dExit, detour: Math.round(150 + (2 * x.dExit) / 8.3), dExit: x.dExit,
+      cap: x.cap || null, hgvTagged: x.cat === "parking" || x.cat === "truckstop", fuel: x.cat === "fuel" || null,
+      toilets: x.toilets || null, shower: x.shower || null, food: x.food || null, supervised: x.supervised || null, fee: x.fee || null,
+      customers: false, src: [x.src], role: "exit",
+    }));
   }
   /** lieux du stock proches du tronçon (pré-filtre rapide par rectangle) */
   poolNear(a0, a1) {
@@ -142,7 +185,24 @@ class BreaksUI {
       const res = this.res[k];
       const w = windowOf(zone, this.prof, (res && !res.enough ? 90 : 60) * MIN);
       if (!this.isSearched(w.a0, w.a1)) this.search(w.a0, w.a1);
+      // sorties d'autoroute : les 2 dernières heures avant la limite
+      if (!zone.overdue && motorwayAt(this.route, zone.aLimit) !== false) {
+        const we = windowOf(zone, this.prof, 2 * H);
+        const now = Date.now();
+        const done = this.exSearched.some((x) => x[0] <= we.a0 + 1000 && x[1] >= zone.aLimit - 1000 && (!x[3] || now - x[2] < 180e3));
+        if (!done) this.searchExitsFor(we.a0, zone.aLimit);
+      }
     }
+  }
+  searchExitsFor(a0, a1) {
+    const route = this.route;
+    const A0 = Math.max(0, a0 - 3000), A1 = Math.min(route.length, a1 + 6000);
+    const entry = [A0, A1, Date.now(), false];
+    this.exSearched.push(entry);
+    searchExits(route, A0, A1).then((items) => {
+      for (const j of items) this.junctions.set(j.id, j);
+      if (this.route === route) { this.choose(); this.draw(); this.renderPreview(); this.renderPanel(); }
+    }).catch((e) => { entry[3] = true; console.warn("sorties d'autoroute :", e.message); });
   }
   search(a0, a1) {
     const route = this.route;
@@ -253,6 +313,17 @@ class BreaksUI {
       if (!(this.nav && dA < 60)) mk(w.a0, "start", TXT[k].zone, dA < 60 ? "dès maintenant" : `dans ${fmtDur(dA)}`);
       mk(w.a1, "end", "Limite", `dans ${fmtDur(dB)}`);
     }
+    // dernière sortie d'autoroute
+    this.exitMk.forEach((m) => m.remove()); this.exitMk = [];
+    for (const k of ["pause", "day"]) {
+      const ex = this.res[k]?.exit;
+      if (!ex) continue;
+      const el = document.createElement("div");
+      el.className = `exitmk ${ex.mandatory ? "must" : ""}`;
+      el.innerHTML = `<b>${ex.mandatory ? "Sortie obligatoire" : "Dernière sortie"}</b><small>${esc(ex.ref ? "Sortie " + ex.ref : exitLabel(ex))}</small>`;
+      el.addEventListener("click", (e) => { e.stopPropagation(); this.openPanel(k); });
+      this.exitMk.push(new maplibregl.Marker({ element: el, anchor: "bottom", offset: [0, -10] }).setLngLat([ex.lon, ex.lat]).addTo(this.map));
+    }
   }
 
   /** centre la carte sur un lieu et ouvre sa fiche (ajouter comme étape, vue de la rue) */
@@ -346,7 +417,8 @@ class BreaksUI {
         }
         const res = this.res[k], w = res?.win || windowOf(zone, this.prof, ZONE_W), zl = this.zoneLine(k, zone, w);
         const title = zone.overdue ? (k === "pause" ? "Pause dépassée : arrête-toi" : "Journée terminée : arrête-toi") : `${TXT[k].title} vers ${zl.when}`;
-        const sub = `${zl.km} · ${this.busy && !res?.picks.length ? `<span class="spin xs"></span>Recherche des aires…` : esc(this.countTxt(res))}`;
+        const exm = res?.exit?.mandatory ? ` · <b class="exmust">sortie obligatoire : ${esc(res.exit.ref ? "n° " + res.exit.ref : exitLabel(res.exit))}</b>` : "";
+        const sub = `${zl.km} · ${this.busy && !res?.picks.length ? `<span class="spin xs"></span>Recherche des aires…` : esc(this.countTxt(res))}${exm}`;
         parts.push(`<button class="bcard ${k}" data-open="${k}"><span class="bico">${I[TXT[k].ico]}</span><span class="btx"><b>${esc(title)}</b><small>${sub}</small></span><span class="bchev">${I.chevron}</span></button>`);
       }
       if (c.noBreak && !this.zones.day) parts.push(`<button class="bline" data-edit>${I.cup}<span>Pas de pause sur ce trajet</span><u>Modifier</u></button>`);
@@ -377,6 +449,13 @@ class BreaksUI {
     $("spBody").addEventListener("click", (e) => {
       if (e.target.closest("[data-retry]")) return this.retry();
       if (e.target.closest("[data-edit]")) { $("stopsPanel").hidden = true; return this.ask("edit"); }
+      const xb = e.target.closest("[data-xstop]");
+      if (xb) {
+        const ex = this.res[this.tab]?.exit, list = this.exitPlaces(ex);
+        const c = Array.isArray(list) && list.find((x) => x.id === xb.dataset.xstop);
+        if (c) this.focus(c, this.tab);
+        return;
+      }
       const b = e.target.closest("[data-stop]"); if (!b) return;
       const c = this.findCand(this.tab, b.dataset.stop);
       if (c) this.focus(c, this.tab);
@@ -411,6 +490,7 @@ class BreaksUI {
       const miss = res.nStations < 2 ? (res.nStations ? "Une seule station dans la zone" : "Aucune station dans la zone") : "Aucun parking de secours dans la zone";
       html += `<div class="bnote warnish">${miss} : prévois une marge et vérifie sur place.</div>`;
     }
+    html += this.exitHtml(k, zone, res);
     if (!res || !res.picks.length) {
       if (this.busy) html += `<div class="loadtxt"><div class="spin sm"></div>Recherche des aires et parkings PL…</div>`;
       else html += `<div class="warn">Aucune aire ni parking PL trouvé dans cette zone${this.lastErr ? " (serveurs indisponibles)" : ""}.<button class="retry" data-retry>${I.refresh}Réessayer</button></div>`;
@@ -420,6 +500,28 @@ class BreaksUI {
     if (this.busy) html += `<div class="loadtxt"><div class="spin sm"></div>Recherche d'autres lieux…</div>`;
     if (res.others.length) html += `<details class="others"><summary>Autres lieux dans la zone (${res.others.length})</summary>${res.others.map((c) => this.cardHtml(c, k, zone, true)).join("")}</details>`;
     return html;
+  }
+  /** carte « Dernière sortie » (avant les choix) */
+  exitHtml(k, zone, res) {
+    const ex = res?.exit;
+    if (!ex) return "";
+    const t = this.tTo(ex, zone), left = zone.limit - t;
+    const where = this.nav ? `dans ${fmtDist(Math.max(0, ex.along - this.along))}` : `à ${fmtDist(ex.along)} du départ`;
+    const title = ex.mandatory ? "Dernière sortie obligatoire" : "Dernière sortie avant ta limite";
+    const why = ex.mandatory
+      ? "Après cette sortie, plus aucune aire sur l'autoroute avant ta limite. Si tu ne t'es pas arrêté avant, sors ici."
+      : "Si les aires sont pleines, c'est ta dernière chance de quitter l'autoroute à temps.";
+    let html = `<div class="exitc ${ex.mandatory ? "must" : ""}"><div class="exhead"><span class="exico">${I.exit || I.warn}</span>
+      <span class="btx"><b>${title}</b><span class="exname">${esc(exitLabel(ex))}</span>
+      <small>${esc(where)} · vers <b>${fmtClock(Date.now() + t * 1000)}</b> · il te restera <b>${durTxt(left)}</b></small></span></div>
+      <div class="exwhy">${esc(why)}</div>`;
+    const places = this.exitPlaces(ex);
+    if (places === "loading") html += `<div class="loadtxt"><div class="spin sm"></div>Recherche d'où te garer près de la sortie…</div>`;
+    else if (Array.isArray(places) && places.length) {
+      html += `<div class="exsub">Se garer près de la sortie (secours)</div>` + places.map((c) => `<button class="exp" data-xstop="${esc(c.id)}">
+        <span class="sk backup">${c.station ? I.fuel : I.parking}</span><span class="sct"><b>${esc(c.name)}</b><small>${esc(c.label)} · à ${esc(fmtDist(c.dExit))} de la sortie</small></span></button>`).join("");
+    } else if (places) html += `<div class="exsub muted">Aucun lieu trouvé près de la sortie : repère une zone d'activité ou une station en sortant.</div>`;
+    return html + `</div>`;
   }
   cardHtml(c, k, zone, small = false) {
     const via = this.isVia(c);
@@ -436,12 +538,25 @@ class BreaksUI {
   bindDialog() {
     const dlg = $("driveDialog");
     $("ddBreak").addEventListener("click", (e) => {
+      const st = e.target.closest("[data-st]");
+      if (st) {
+        const cur = this.selB?.v ?? this.clock.breakLeft ?? BREAK_FULL;
+        const base = this.selB?.m === "none" || this.selB?.m == null ? (this.clock.breakLeft ?? BREAK_FULL) : cur;
+        this.selB = { m: "step", v: stepQ(base, +st.dataset.st, STEP, BREAK_FULL) };
+        return this.renderDialog();
+      }
       const b = e.target.closest("[data-v]"); if (!b) return;
       const v = b.dataset.v;
       this.selB = v === "none" ? { m: "none" } : v === "exact" ? { m: "exact", v: this.selB?.v ?? BREAK_FULL } : v === "cur" ? { m: "cur", v: this.clock.breakLeft } : { m: "preset", v: +v };
       this.renderDialog(v === "exact" ? "b" : null);
     });
     $("ddDay").addEventListener("click", (e) => {
+      const st = e.target.closest("[data-st]");
+      if (st) {
+        const base = this.selD?.m === "none" || this.selD?.m == null ? (this.clock.dayLeft ?? DAY_STD) : this.selD.v;
+        this.selD = { m: "step", v: stepQ(base, +st.dataset.st, STEP, DAY_EXT) };
+        return this.renderDialog();
+      }
       const b = e.target.closest("[data-v]"); if (!b) return;
       const v = b.dataset.v;
       this.selD = v === "none" ? { m: "none" } : v === "exact" ? { m: "exact", v: this.selD?.v ?? DAY_STD } : v === "cur" ? { m: "cur", v: this.clock.dayLeft } : { m: "preset", v: +v };
@@ -481,21 +596,22 @@ class BreaksUI {
   renderDialog(focusExact = null) {
     const c = this.clock;
     const chip = (v, label, on, sub = "") => `<button data-v="${v}" role="radio" aria-checked="${on}" class="${on ? "on" : ""}${sub ? " cur" : ""}">${label}${sub ? `<small>${sub}</small>` : ""}</button>`;
+    // réglage par tranches de 15 min : − valeur + , puis raccourcis
+    const stepper = (sel, which, empty) => {
+      const has = sel.m === "cur" || sel.m === "preset" || sel.m === "exact" || sel.m === "step";
+      const v = has ? sel.v : null;
+      return `<div class="tstep ${has ? "on" : ""}"><button data-st="-1" aria-label="Moins 15 minutes">−15</button>
+        <span class="tval">${v != null ? esc(durTxt(v)) : esc(empty)}${sel.m === "cur" ? "<small>en cours</small>" : ""}</span>
+        <button data-st="1" aria-label="Plus 15 minutes">+15</button></div>`;
+    };
     const b = this.selB || { m: null };
-    let hb = "";
-    const curB = c.breakLeft != null && !c.noBreak && !BREAK_PRESETS.some((p) => near(p, c.breakLeft));
-    if (curB) hb += chip("cur", durTxt(c.breakLeft), b.m === "cur", "en cours");
-    for (const p of BREAK_PRESETS) hb += chip(p, fmtDur(p), (b.m === "preset" || b.m === "cur") && near(b.v, p));
-    hb += chip("exact", "Autre", b.m === "exact");
-    hb += chip("none", "Pas de pause", b.m === "none", "sur ce trajet");
+    let hb = stepper(b, "b", "Choisis");
+    hb += `<div class="tquick">` + chip(BREAK_FULL, fmtDur(BREAK_FULL), (b.m === "preset" || b.m === "cur" || b.m === "step") && near(b.v, BREAK_FULL), "après une pause")
+      + chip("none", "Pas de pause", b.m === "none", "sur ce trajet") + `</div>`;
     $("ddBreak").innerHTML = hb;
     const d = this.selD || { m: "none" };
-    let hd = "";
-    const curD = c.dayLeft != null && !DAY_PRESETS.some((p) => near(p, c.dayLeft));
-    if (curD) hd += chip("cur", durTxt(c.dayLeft), d.m === "cur", "en cours");
-    for (const p of DAY_PRESETS) hd += chip(p, `${p / H} h`, (d.m === "preset" || d.m === "cur") && near(d.v, p));
-    hd += chip("exact", "Autre", d.m === "exact");
-    hd += chip("none", "Sans", d.m === "none");
+    let hd = stepper(d, "d", "Sans");
+    hd += `<div class="tquick">` + DAY_PRESETS.map((p) => chip(p, `${p / H} h`, (d.m === "preset" || d.m === "cur" || d.m === "step") && near(d.v, p))).join("") + chip("none", "Sans", d.m === "none") + `</div>`;
     $("ddDay").innerHTML = hd;
     for (const [w, sel] of [["ddB", b], ["ddD", d]]) {
       const box = $(w + "Exact");
@@ -512,10 +628,10 @@ class BreaksUI {
     const patch = {};
     const b = this.selB || { m: null }, d = this.selD || { m: "none" };
     if (b.m === "none") patch.noBreak = true;
-    else if (b.m === "preset" || b.m === "exact") patch.breakLeft = b.v;
+    else if (b.m === "preset" || b.m === "exact" || b.m === "step") patch.breakLeft = b.v;
     else if (b.m === "cur" && this.clock.noBreak) patch.noBreak = false;
     if (d.m === "none") { if (this.clock.dayLeft != null) patch.dayLeft = null; }
-    else if (d.m === "preset" || d.m === "exact") patch.dayLeft = d.v;
+    else if (d.m === "preset" || d.m === "exact" || d.m === "step") patch.dayLeft = d.v;
     if (Object.keys(patch).length) this.clock.set(patch);
     const cb = this.dlgCb;
     $("driveDialog").hidden = true;
@@ -598,6 +714,17 @@ class BreaksUI {
       if (!hit || this.spoken.has(k + hit.id)) continue;
       for (const x of th) if (x.at >= hit.at) this.spoken.add(k + x.id);
       this.voice.say(this.phrase(k, hit.id, left));
+    }
+    // dernière sortie obligatoire : à 5 km puis 1,5 km
+    for (const k of ["pause", "day"]) {
+      const ex = this.res[k]?.exit;
+      if (!ex?.mandatory) continue;
+      const d = ex.along - this.along;
+      const id = d <= 1500 && d > 150 ? "ex1" : d <= 5000 && d > 1500 ? "ex5" : null;
+      if (!id || this.spoken.has(k + id + ex.id)) continue;
+      this.spoken.add(k + id + ex.id); if (id === "ex1") this.spoken.add(k + "ex5" + ex.id);
+      const name = ex.ref ? `la sortie ${ex.ref}` : "la prochaine sortie";
+      this.voice.say(`Dernière sortie avant ta limite de conduite : prends ${name}, dans ${spokenDist(Math.max(100, d))}. Après, plus aucune aire avant ta limite.`);
     }
   }
   phrase(k, id, left) {

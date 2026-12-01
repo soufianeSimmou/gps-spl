@@ -18,7 +18,7 @@ import { routeCardsHtml, routeMiniText, loadingHtml, RouteBubbles } from "./ui-r
 import { dismissable, collapsible } from "./ui-sheet.js";
 import { initBreaks } from "./ui-breaks.js";
 
-const APP_VERSION = 12;
+const APP_VERSION = 13;
 paintIcons();
 
 /* ================= état ================= */

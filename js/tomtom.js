@@ -165,6 +165,9 @@ export function parseRoute(r) {
     jams: sec.filter((x) => x.sectionType === "TRAFFIC").map((x) => ({ from: x.startPointIndex, to: x.endPointIndex, level: x.magnitudeOfDelay ?? 1, delay: x.delayInSeconds || 0 })),
     hasToll: sec.some((x) => x.sectionType === "TOLL_ROAD"),
     hasHighway: sec.some((x) => x.sectionType === "MOTORWAY"),
+    // tronçons d'autoroute en mètres depuis le départ (pour la « dernière sortie » avant une limite de conduite)
+    motorways: sec.filter((x) => x.sectionType === "MOTORWAY")
+      .map((x) => [cum[Math.min(x.startPointIndex, cum.length - 1)], cum[Math.min(x.endPointIndex, cum.length - 1)]]),
     hasFerry: sec.some((x) => x.sectionType === "FERRY"),
     bbox: [minLon, minLat, maxLon, maxLat],
   };

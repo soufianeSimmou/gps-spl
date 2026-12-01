@@ -501,12 +501,12 @@ const MAX_ENTRIES = 14;
 const TT_CATS = "7395,7358,7369004,7315041,7311";
 
 function loadCache() {
-  try { const c = JSON.parse(localStorage.getItem(CACHE)); if (c && c.tt && c.osm) return c; } catch {}
-  return { tt: [], osm: [] };
+  try { const c = JSON.parse(localStorage.getItem(CACHE)); if (c && c.tt && c.osm) { c.jx ||= []; c.nx ||= []; return c; } } catch {}
+  return { tt: [], osm: [], jx: [], nx: [] };
 }
 function saveCache(c) {
   const now = Date.now();
-  for (const k of ["tt", "osm"]) c[k] = c[k].filter((e) => now - e.at < TTL).slice(-MAX_ENTRIES);
+  for (const k of ["tt", "osm", "jx", "nx"]) c[k] = (c[k] || []).filter((e) => now - e.at < TTL).slice(-MAX_ENTRIES);
   try { localStorage.setItem(CACHE, JSON.stringify(c)); } catch {
     try { c.tt = c.tt.slice(-4); c.osm = c.osm.slice(-4); localStorage.setItem(CACHE, JSON.stringify(c)); } catch {}
   }
@@ -591,3 +591,149 @@ export async function searchStops(r, a0, a1, onPartial) {
   return { items, status };
 }
 export const clearStopsCache = () => { try { localStorage.removeItem(CACHE); } catch {} };
+
+/* ======================= dernière sortie d'autoroute ======================= */
+// Sur autoroute, s'il n'y a plus d'aire avant la limite de conduite, il faut sortir à temps
+// pour se garer en dehors (station, parking PL, zone d'activité). On repère la dernière sortie utile.
+export const EXIT_MARGIN = 6 * MIN; // quitter l'autoroute et trouver où se garer
+
+/** Le tracé est-il sur autoroute à la distance a (m) ? true / false si TomTom l'a indiqué, null si inconnu */
+export function motorwayAt(r, a) {
+  if (!Array.isArray(r?.motorways)) return null;
+  return r.motorways.some(([s, e]) => a >= s - 50 && a <= e + 50);
+}
+
+/** Requête Overpass : sorties d'autoroute (motorway_junction) dans des boîtes étroites le long du tronçon */
+export function junctionsQuery(pts, margin = 400) {
+  const parts = [];
+  for (let i = 0; i < pts.length - 1 || (i === 0 && pts.length === 1); i += 15) {
+    const seg = pts.slice(i, i + 16);
+    const lats = seg.map((p) => p[1]), lons = seg.map((p) => p[0]);
+    const my = margin / 111195, mx = my / Math.cos(lats[0] * rad);
+    parts.push(`node["highway"="motorway_junction"](${(Math.min(...lats) - my).toFixed(4)},${(Math.min(...lons) - mx).toFixed(4)},${(Math.max(...lats) + my).toFixed(4)},${(Math.max(...lons) + mx).toFixed(4)});`);
+    if (pts.length === 1) break;
+  }
+  return `[out:json][timeout:25];\n(\n${parts.join("\n")}\n);\nout body;`; // « body » : avec les coordonnées des nœuds
+}
+// bretelles qui ne font PAS quitter l'autoroute : entrée d'aire, péage, échangeur vers une autre autoroute
+// (pas de  : il ne gère pas les lettres accentuées comme « É »)
+const NOT_EXIT = /(^|[^a-zà-öø-ÿ])(aires?|services?|parking|p[ée]age|barri[èe]re|[ée]changeur|bifurcation)(?![a-zà-öø-ÿ])/i;
+export function fromJunctions(elements) {
+  return (elements || []).filter((e) => e.type === "node" && Number.isFinite(e.lat)).map((e) => {
+    const t = e.tags || {};
+    return { id: "jx:" + e.id, lon: e.lon, lat: e.lat, ref: t.ref || "", name: t.name || "", to: t.exit_to || t.destination || "" };
+  }).filter((j) => !NOT_EXIT.test(j.name) && (j.ref || j.name)); // sans numéro ni nom : souvent une entrée d'aire
+}
+
+/** Sorties situées sur le tracé (à moins de 20 m de la ligne : sur notre chaussée), triées, sans doublon */
+export function exitsOnRoute(r, junctions, a0, a1) {
+  const out = [];
+  for (const j of junctions || []) {
+    const pr = project(r, [j.lon, j.lat], Math.max(0, a0 - 500), Math.min(r.length, a1 + 500));
+    if (pr.lateral <= 20 && pr.along >= a0 && pr.along <= a1) out.push({ ...j, along: pr.along });
+  }
+  out.sort((a, b) => a.along - b.along);
+  const res = [];
+  for (const j of out) {
+    const prev = res[res.length - 1];
+    if (prev && j.along - prev.along < 150) { if (!prev.ref && j.ref) res[res.length - 1] = j; continue; }
+    res.push(j);
+  }
+  return res;
+}
+
+/** Texte d'une sortie : « Sortie 24 – Beaune » */
+export function exitLabel(j) {
+  const dest = (j.name || j.to || "").split(";")[0].trim();
+  return (j.ref ? `Sortie ${j.ref}` : "Sortie") + (dest ? ` – ${dest}` : "");
+}
+
+/**
+ * Dernière sortie d'autoroute à prendre avant la limite de la zone.
+ * exits : sorties sur le tracé (exitsOnRoute) ; stops : lieux trouvés (avec detour). Renvoie null si la limite
+ * n'est pas sur autoroute ou si aucune sortie n'est connue. mandatory = plus aucune aire sur la route après cette sortie.
+ */
+export function lastExit(r, prof, zone, exits, stops = []) {
+  if (!zone || zone.after || zone.overdue) return null;
+  const aL = zone.aLimit;
+  const mw = motorwayAt(r, aL);
+  if (mw === false) return null;
+  const ahead = (zone.along0 || 0) + 500;
+  const ok = (exits || []).filter((j) => j.along > ahead && j.along <= aL && prof.at(j.along) + EXIT_MARGIN <= zone.tLimit);
+  if (!ok.length) return null;
+  const J = ok[ok.length - 1];
+  if (mw === null && aL - J.along > 40000) return null; // sans information « autoroute » : sortie trop loin de la limite
+  const onRoad = (c) => (c.detour ?? detourOf(c)) <= 150 && !isOpposite(c);
+  const after = stops.filter((c) => onRoad(c) && c.along > J.along + 300 && c.along <= aL + 200);
+  return { ...J, t: prof.at(J.along), mandatory: after.length === 0, nAfter: after.length };
+}
+
+/** Lieux de secours près d'une sortie (hors autoroute) : stations, parkings PL, aires, zones d'activité */
+export function fromIndustrial(elements, lon, lat) {
+  const out = [];
+  for (const e of elements || []) {
+    const t = e.tags || {}, c = e.center || e;
+    if (t.landuse !== "industrial" && t.landuse !== "commercial" || c.lat == null) continue;
+    out.push({ id: `osm:${e.type}${e.id}`, src: "osm", cat: "zone", name: t.name || "Zone d'activité", lon: c.lon, lat: c.lat, city: t["addr:city"] || "" });
+  }
+  return out;
+}
+export function rankNearExit(items, j, n = 3) {
+  const prio = { truckstop: 0, parking: 1, services: 1, rest: 2, fuel: 3, zone: 4 };
+  const seen = [];
+  const list = items.map((x) => ({ ...x, dExit: dist([j.lon, j.lat], [x.lon, x.lat]) }))
+    .filter((x) => x.dExit <= 4000 && x.dExit > 60) // pas la bretelle elle-même
+    .sort((a, b) => (prio[a.cat] - prio[b.cat]) || (a.dExit - b.dExit));
+  const out = [];
+  for (const x of list) {
+    if (seen.some((s) => dist([s.lon, s.lat], [x.lon, x.lat]) < 250)) continue;
+    seen.push(x); out.push(x);
+    if (out.length >= n) break;
+  }
+  return out;
+}
+const EXIT_LABEL = { truckstop: "Relais routier", parking: "Parking poids lourds", services: "Aire de services", rest: "Aire de repos", fuel: "Station-service", zone: "Zone d'activité" };
+export const exitPlaceLabel = (cat) => EXIT_LABEL[cat] || "Lieu";
+
+/** Sorties d'autoroute le long du tronçon [a0, a1] (Overpass, gardées 24 h) */
+export async function searchExits(r, a0, a1) {
+  const pts = corridorPoints(r, a0, a1, Math.max(700, (a1 - a0) / 140));
+  const cache = loadCache();
+  const fresh = cache.jx.filter((e) => Date.now() - e.at < TTL);
+  if (covered(fresh, thin(pts, 1500), 1200)) return fresh.flatMap((e) => e.items);
+  const d = await overpass(junctionsQuery(pts), 25000);
+  const items = fromJunctions(d.elements || []);
+  if (items.length) { const c = loadCache(); c.jx.push({ at: Date.now(), pts: thin(pts), items }); saveCache(c); } // jamais de vide en cache
+  return items;
+}
+
+/** Lieux de secours autour d'une sortie (TomTom + OpenStreetMap en parallèle, gardés 24 h) */
+export async function searchNearExit(j) {
+  const here = [[+j.lon.toFixed(5), +j.lat.toFixed(5)]];
+  const cache = loadCache();
+  const fresh = cache.nx.filter((e) => Date.now() - e.at < TTL);
+  if (covered(fresh, here, 300)) return fresh.filter((e) => dist(e.pts[0], here[0]) < 300).flatMap((e) => e.items);
+  const items = [];
+  const tt = (async () => {
+    const key = tomtomKey();
+    if (!key || ttRouting.blocked()) return;
+    const q = new URLSearchParams({ key, lat: String(j.lat), lon: String(j.lon), radius: "4000", limit: "20", categorySet: TT_CATS, language: "fr-FR" });
+    try {
+      const d = await fetchJson(`https://api.tomtom.com/search/2/nearbySearch/.json?${q}`, {}, 12000);
+      items.push(...fromTomTom(d?.results || []));
+    } catch (e) { ttRouting.note(e); }
+  })();
+  const osm = (async () => {
+    const a = `(around:3500,${j.lat.toFixed(5)},${j.lon.toFixed(5)})`;
+    const q = `[out:json][timeout:20];(nwr["amenity"="fuel"]${a};nwr["amenity"="parking"]["hgv"~"^(yes|designated)$"]${a};nwr["highway"~"^(services|rest_area)$"]${a};way["landuse"~"^(industrial|commercial)$"]["name"](around:2500,${j.lat.toFixed(5)},${j.lon.toFixed(5)}););out center tags;`;
+    try {
+      const d = await overpass(q, 20000);
+      // hors autoroute, une station sans mention PL reste utile en cas d'urgence
+      items.push(...fromOsm((d.elements || []).map((e) => e.tags?.amenity === "fuel" ? { ...e, tags: { ...e.tags, hgv: e.tags.hgv || "yes" } } : e)));
+      items.push(...fromIndustrial(d.elements || []));
+    } catch {}
+  })();
+  await Promise.all([tt, osm]);
+  if (items.length) { const c = loadCache(); c.nx.push({ at: Date.now(), pts: here, items }); saveCache(c); }
+  return items;
+}

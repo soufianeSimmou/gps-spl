@@ -618,3 +618,46 @@ details.others summary::-webkit-details-marker{display:none}
   .bpill{top:calc(var(--st) + 10px);left:calc(var(--sl) + var(--side-w) + 22px)}
   .tchips button{min-height:44px}
 }
+
+/* ---------- dernière sortie d'autoroute ---------- */
+.exitc{border-radius:18px;padding:12px;margin:0 0 10px;background:var(--panel2);border:2px solid var(--line)}
+.exitc.must{background:#fff1e6;border-color:#ff8a1f}
+:root[data-theme="night"] .exitc.must{background:#3a2612;border-color:#ff8a1f}
+.exhead{display:flex;gap:12px;align-items:flex-start}
+.exico{width:40px;height:40px;flex:0 0 40px;border-radius:12px;background:#1b6e3a;color:#fff;display:grid;place-items:center}
+.exitc.must .exico{background:#ff8a1f}
+.exico svg{width:24px;height:24px;stroke-width:2.4}
+.exitc .btx{display:flex;flex-direction:column;gap:2px;min-width:0}
+.exitc .btx b{font-size:16px}
+.exname{font-weight:900;font-size:18px;color:var(--text)}
+.exitc small{color:var(--muted);font-weight:700}
+.exwhy{font-size:13px;font-weight:800;margin:8px 2px 4px;color:var(--muted)}
+.exitc.must .exwhy{color:#a14b00}
+:root[data-theme="night"] .exitc.must .exwhy{color:#ffc58f}
+.exsub{font-size:12px;font-weight:900;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:10px 2px 6px}
+.exp{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:var(--panel);border-radius:14px;padding:8px 10px;margin-bottom:6px;min-height:52px}
+.exp .sct{display:flex;flex-direction:column;min-width:0}
+.exp small{color:var(--muted);font-weight:700;font-size:12px}
+.exmust{color:#d46a08}
+:root[data-theme="night"] .exmust{color:#ffb066}
+.exitmk{background:#1b6e3a;color:#fff;border-radius:10px;padding:4px 8px;font-size:12px;line-height:1.15;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.35);cursor:pointer;border:2px solid #fff}
+.exitmk.must{background:#ff8a1f}
+.exitmk b{display:block;font-weight:900}
+.exitmk small{font-weight:800}
+/* ---------- réglage du temps par tranches de 15 min ---------- */
+.tchips:has(.tstep){display:block}
+.tstep{display:flex;align-items:center;gap:8px;background:var(--panel2);border-radius:18px;padding:6px;margin-bottom:8px;border:2px solid transparent}
+.tstep.on{border-color:var(--pause)}
+.tchips.day .tstep.on{border-color:var(--day)}
+.tstep button{width:64px;height:52px;flex:0 0 64px;border-radius:14px;background:var(--panel);font-size:17px;font-weight:900;min-height:0;box-shadow:0 2px 0 var(--line)}
+.tval{flex:1;text-align:center;font-size:26px;font-weight:900;display:flex;flex-direction:column;align-items:center;line-height:1.05}
+.tval small{font-size:11px;font-weight:800;color:var(--muted)}
+.tquick{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.tquick button{min-height:50px;border-radius:14px;background:var(--panel2);font-size:16px;font-weight:900;padding:4px 2px;line-height:1.1;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.tquick button small{font-size:11px;font-weight:800;color:var(--muted)}
+.tquick button.on{background:var(--pause);color:#fff;box-shadow:0 3px 0 #d46a08}
+.tchips.day .tquick button.on{background:var(--day);box-shadow:none}
+.tquick button.on small{color:#fff}
+.exitc small b,.exitc small{display:inline}
+.exitc small b{font-size:inherit;font-weight:900}
+.exitc .btx>small{display:block}
